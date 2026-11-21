@@ -21,14 +21,13 @@ Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-pl
 |---|---|
 | `.github/workflows/` | Reusable CI workflows called by every repository |
 | `lint/` | Shared formatting and analysis rules for C#, TypeScript and Protobuf |
-| `deploy/vm/` | The install script and config files for the course VM |
 | `dev/` | Docker Compose file for local development |
 
 ### Delivery path
 
 1. A pull request in any repository runs a workflow from this repository. The calling CI file is about ten lines.
 2. A merge or a tag publishes that repository's outputs: packages from `contracts`, binaries and the sandbox template from `sandbox`, container images from `api` and `web`.
-3. A manual deploy from a private deploy repo puts a chosen version of the stack on the course VM. `envmgr` and the sandbox template are installed on the same VM.
+3. Deploys run from the private `infra` repo, which also sets up every machine with Ansible ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)). Every release goes to staging on its own, and a chosen version goes to the course VM by hand.
 4. The VM is reached only over Tailscale. No port is open to the internet.
 
 Currently implemented: `pr-title.yml`, `copilot-review.yml`, `pr-assign.yml`, `dotnet-ci.yml`, `node-ci.yml`, `proto-ci.yml`, `proto-release.yml`, `platform-check.yml`, the update bot (`contracts-bump.yml`, `lint-sync.yml`, `update-push.yml`, `lint-updated.yml` and `.github/actions/update-branch/`) and `lint/`. The remaining sections describe the planned layout.
@@ -50,7 +49,7 @@ The workflows here are reusable (`on: workflow_call`), so the other repositories
 | `container-publish.yml` | buildx → GHCR, multi-arch, tagged with the commit SHA, and with the version on a tag. A merge to `main` publishes an image. | `api`, `web`, scenario images |
 | `release-version.yml` | Picks the next version from the commit subject; shared by `proto-release` and `sandbox-release` (platform#20) | `contracts`, `sandbox` |
 | `sandbox-release.yml` | On a `feat` or `fix` merge to `sandbox`'s `main`: the harness as Native AOT, and `envmgr` and `sbx` self-contained, for linux-x64 and linux-arm64 → GitHub Release, and `SandboxClient` → GitHub Packages (platform#20) | `sandbox` |
-| `sandbox-template.yml` | Builds the qcow2 sandbox template with Packer, with the pinned harness and scenario images. Runs on the **self-hosted runner** on the course VM, because it needs KVM. Public repos can't use that runner, so it is started from the private deploy repo. | deploy repo |
+| `sandbox-template.yml` | Builds the qcow2 sandbox template with Packer, with the pinned harness and scenario images. Runs on a **self-hosted runner** with KVM. Public repos can't use those runners, so it is started from the private `infra` repo. | `infra` |
 | `platform-check.yml` | Runs on `platform`'s own PRs: actionlint, shellcheck on every `*.sh`, and `lint/sync.sh --check .`. Required in `platform`'s ruleset. | `platform` |
 | `pr-title.yml` | Fails a PR whose title isn't a Conventional Commit (max 72 characters, no trailing period) | every repo |
 | `pr-assign.yml` | Assigns each PR to the person who opened it. Skips forks and bots. | every repo |
@@ -221,7 +220,7 @@ The bot is an organization-owned GitHub App. Workflows read its client ID from t
 
 - **Permissions:** Contents read and write, Pull requests read and write, Metadata read. Nothing else, so it can't change workflow files.
 - **Installed on** `contracts`, `sandbox`, `api` and `web` only. `platform` mints its token for those four repos to send `lint-updated`, so the App needs no installation on `platform`.
-- **Variable and secret** are available only to `platform`, `contracts`, `sandbox`, `api` and `web`, not to `docs`, the deploy repo or `.github-private`.
+- **Variable and secret** are available only to `platform`, `contracts`, `sandbox`, `api` and `web`, not to `docs`, `infra` or `.github-private`.
 - **Bypass:** the App is on the `main` ruleset bypass list in `contracts`, `sandbox`, `api` and `web`, and in no other repo.
 - **Never on PRs:** `lint-updated.yml` runs only on pushes to `main`, and the callers run only on `repository_dispatch`, so no PR code ever runs with the App's key.
 
@@ -251,24 +250,13 @@ One course-provided VM (16 vCPU, 32 GB RAM, full root access) runs everything ([
 
 - **Access:** the VM is in the team's Tailscale tailnet. A tailnet ACL allows only SSH and the app's HTTPS port. Teammates and graders join the tailnet.
 - **HTTPS:** Caddy, built with the Cloudflare DNS module, listens only on the VM's Tailscale address. A DNS-only record on our Cloudflare domain points there, and the certificate comes from the DNS-01 challenge.
-- **No infrastructure code:** the VM isn't ours to create, so `deploy/vm/install.sh` sets it up instead of OpenTofu.
+- **Machine setup:** the VM isn't ours to create, so instead of OpenTofu, one Ansible playbook in the private `infra` repo sets up every machine ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)).
 
 The sandbox template is built by Packer from `sandbox/images/base/` (through `sandbox-template.yml`), not from here. **Sandboxes are not IaC:** `envmgr` creates and deletes them with its own reconcile loop, because a state file per session and a plan/apply cycle on every create would be slow and go stale whenever a VM is deleted outside the tool.
 
-## deploy/vm/
+## Deploys and machine setup
 
-Planned files for the course VM (platform#11). The stack's own files wait until the deploy format is chosen.
-
-| File | Purpose |
-|---|---|
-| `install.sh` | Sets up the base system, Tailscale, libvirt and the runner (platform#8 to #10, #14), and installs the `envmgr` release |
-| `envmgr.service` | systemd unit for `envmgr` on the host |
-| `libvirt-network.xml` | The isolated sandbox network, with no route to the internet or the host network |
-| `nftables.conf` | Sandbox isolation: a sandbox can reach only `envmgr`'s harness endpoint (`10.67.0.1:7071`), and the gRPC port accepts only the stack |
-| `Caddyfile` | Our domain, certificate through DNS-01; `/` → web, `/api` and `/ws` → api |
-| `*.env.example` | Config templates (`api.env.example`, `envmgr.env.example`). The real `.env` files are never committed. |
-
-Deploys run from a private deploy repo: a manual `workflow_dispatch` takes the image SHAs, updates the stack, smoke-tests `/healthz` and rolls back if the test fails (platform#15). Each deploy is recorded as a deployment on `api` and `web` (platform#16).
+Both live in the private [`infra`](https://github.com/kubernetes-learning-platform/infra) repo ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)), not here. An Ansible playbook with our own roles sets up every machine, including the `envmgr` unit, the libvirt network and the sandbox isolation rules. Deploy workflows on self-hosted runners put every release on staging on its own (infra#3) and a chosen version on the course VM by hand (infra#8). Each prod deploy is recorded as a deployment on `api` and `web` (infra#9).
 
 ## dev/
 
@@ -302,7 +290,6 @@ platform/
 ├── .github/workflows/     # the reusable workflows above
 ├── .github/actions/       # update-branch, the update bot's commit step
 ├── lint/                  # .editorconfig, Directory.Build.props, biome.json, sync.sh
-├── deploy/vm/             # install script, envmgr unit, libvirt network, nftables, Caddyfile
 └── dev/                   # local dev Compose
 ```
 

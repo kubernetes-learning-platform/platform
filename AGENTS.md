@@ -11,7 +11,6 @@ Shared tooling for every kubernetes-learning-platform repo. Nothing here runs as
 | `.github/workflows/` | Reusable workflows (`on: workflow_call`) that every repo calls in a few lines |
 | `.github/actions/` | `update-branch`, the update bot's commit step, used by `contracts-bump.yml` and `lint-sync.yml` |
 | `lint/` | Canonical `.editorconfig`, `Directory.Build.props` and `biome.json`, plus `sync.sh` to copy them into a repo |
-| `deploy/vm/` | The install script and config files for the course VM |
 | `dev/` | The local dev Compose file: Postgres and Caddy, one origin on `localhost:8080`. RabbitMQ joins in Milestone 2. |
 
 The course VM (16 vCPU, 32 GB) runs everything and is reached only over Tailscale. Caddy serves our Cloudflare domain with a DNS-01 certificate. `envmgr` runs under systemd on the host. The deploy format for the stack, Docker Compose or a Helm chart on k3s, is OPEN.
@@ -29,11 +28,10 @@ platform/
 │                        # release-version, sandbox-release, sandbox-template, platform-check
 ├── .github/actions/     # update-branch: action.yml, commit.sh
 ├── lint/                # .editorconfig, Directory.Build.props, biome.json, sync.sh
-├── deploy/vm/           # install.sh, envmgr unit, libvirt network, nftables, Caddyfile, *.env.example
 └── dev/                 # docker-compose.dev.yml, Caddyfile.dev
 ```
 
-Scripts outside `lint/`, `deploy/` and `dev/` go in `scripts/`.
+Scripts outside `lint/` and `dev/` go in `scripts/`.
 
 ## Build and check
 
@@ -54,8 +52,8 @@ There is no build. Before saying a change is done:
 - **Deploy files.** Image tags are pinned, never `latest`. Caddy routes `/` to `web` and `/api` and `/ws` to `api`, and listens only on the VM's Tailscale address. `envmgr` stays a systemd unit on the host. Don't commit to Compose or Helm for the stack until an ADR decides it.
 - **Dev Compose.** `dev/` publishes its ports on `127.0.0.1` only and uses the same Caddy routes as production. Its Postgres credentials are local-only defaults, written in the README; no real secret goes there.
 - **Network isolation.** Sandboxes reach only `envmgr`'s harness endpoint (`10.67.0.1:7071`). `envmgr`'s gRPC port accepts only the stack. Sandboxes can't reach RabbitMQ. The tailnet ACL allows only SSH and the app's HTTPS port. Never widen any of these without the user's say-so.
-- **No infrastructure code.** The course VM is set up by `deploy/vm/install.sh`. Sandboxes are created by `envmgr`, not here.
-- **Self-hosted runner.** Only the deploy workflow and `sandbox-template.yml` run on it, both started from the private deploy repo. The org's runner group blocks public repos, and that stays so.
+- **Machine setup lives in `infra`.** Every machine is set up by the Ansible playbook in the private `infra` repo ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)). Sandboxes are created by `envmgr`, not here.
+- **Self-hosted runners.** One per server, registered only to the private `infra` repo. Only its deploy workflows and `sandbox-template.yml` run on them, all started from `infra`. The org's runner group blocks public repos, and that stays so.
 - **Update bot (platform#31).** `contracts-bump.yml` (on `contracts-published`) and `lint-sync.yml` (on `lint-updated`) commit their change through the API with `.github/actions/update-branch/`, so GitHub signs it, then `update-push.yml` runs the repo's reusable CI on it and fast-forwards `main`, or opens a PR assigned to the `*` code owners if the CI fails. Never push to `main` without that CI, and never force-push it. The App's client ID is the org variable `UPDATE_BOT_APP_ID` and its key the org secret `UPDATE_BOT_PRIVATE_KEY`; tokens are minted per repo with only the permissions the step needs. The App is on the `main` ruleset bypass list in `contracts`, `sandbox`, `api` and `web`, and nothing else gets a bypass except repo admins. `lint-updated.yml` sends `lint-updated` only from pushes to `platform/main`, and the callers run only on `repository_dispatch`, never on a PR, because the App's key must not reach PR code. How the bump finds the version is in the README's Update bot section.
 - **PR assignment.** `pr-assign.yml` runs on `pull_request`, skips forks and bots, and never checks out PR code. Don't switch it to `pull_request_target`.
 - **Copilot reviews cost credits.** `copilot-review.yml` requests one review per `feat` PR only. Don't make it run more often.
