@@ -1,0 +1,52 @@
+[
+  {
+    "color": "bc4c00",
+    "description": "Build system, packaging, dependencies. Branch as build/…",
+    "name": "build"
+  },
+  {
+    "color": "6e7781",
+    "description": "Setup and upkeep that isn't a feature. Branch as chore/…",
+    "name": "chore"
+  },
+  {
+    "color": "8250df",
+    "description": "CI workflows and pipelines. Branch as ci/…",
+    "name": "ci"
+  },
+  {
+    "color": "0969da",
+    "description": "Documentation only. Branch as docs/…",
+    "name": "docs"
+  },
+  {
+    "color": "1f883d",
+    "description": "New functionality. Branch as feat/…",
+    "name": "feat"
+  },
+  {
+    "color": "d1242f",
+    "description": "Something broken. Branch as fix/…",
+    "name": "fix"
+  },
+  {
+    "color": "bf8700",
+    "description": "Restructure without changing behaviour. Branch as refactor/…",
+    "name": "refactor"
+  },
+  {
+    "color": "fbca04",
+    "description": "Starting setup: the bare minimum to begin work",
+    "name": "setup"
+  },
+  {
+    "name": "skip-copilot",
+    "color": "cfd3d7",
+    "description": "Copilot doesn't review this PR"
+  },
+  {
+    "color": "0e8a16",
+    "description": "Tests only. Branch as test/…",
+    "name": "test"
+  }
+]
