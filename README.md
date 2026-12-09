@@ -294,6 +294,52 @@ The sandbox template is built by Packer from `sandbox/images/base/` (through `sa
 
 Both live in the private [`infra`](https://github.com/kubernetes-learning-platform/infra) repo ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)), not here. An Ansible playbook with our own roles sets up every machine, including the `envmgr` unit, the libvirt network and the sandbox isolation rules. Deploy workflows on self-hosted runners put every release on staging on its own (infra#3) and a chosen version on the course VM by hand (infra#8). Each prod deploy is recorded as a deployment on `api` and `web` (infra#9).
 
+## Secrets
+
+CI-only secrets stay in GitHub. Every secret a VM needs lives in AWS Systems Manager Parameter Store, as a `SecureString` parameter on the standard tier (platform#28). That's free, encrypted with KMS, controlled by IAM, and every read is logged in CloudTrail. Secrets Manager would add rotation we don't need, at $0.40 per secret a month.
+
+| Secret | Used by | Lives in |
+|---|---|---|
+| Update bot App key | the update bot in GitHub Actions | GitHub org secret |
+| Deployment App key (infra#9) | the deploy workflows | GitHub secret in the private `infra` repo |
+| Cloudflare DNS token | the certificate's DNS-01 challenge on the course VM | Parameter Store |
+| Tailscale auth key | Ansible, when it joins a machine | Parameter Store |
+| Postgres password | `api`, Postgres | Parameter Store |
+| RabbitMQ credentials, one set for `api` and one for `envmgr` | `api`, `envmgr`, RabbitMQ | Parameter Store |
+| Backup upload key: an IAM user that can only `PutObject` under the backup prefix | the nightly `pg_dump` (platform#29) | Parameter Store |
+| LLM API key | `api` (Milestone 4) | Parameter Store |
+| Grafana admin password | Grafana | Parameter Store |
+| GHCR pull token, if the images stay private | the VM pulling images | Parameter Store |
+| AWS credentials | Filip's Mac | the macOS Keychain, through `aws-vault`. CI uses GitHub OIDC and stores no AWS keys. |
+
+- Everything lives in `eu-north-1`, the only region the account allows.
+- Parameters sit under `/kubernetes-learning/test/` for the staging hosts and `/kubernetes-learning/prod/` for the course VM.
+- The VMs never hold AWS credentials, with one exception: the backup upload key, which can only add dumps ([ADR 0005](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0005-stack-on-k3s-with-helm.md) §5).
+- The deploy workflows read the parameters with short-lived credentials from GitHub OIDC (platform#45) and hand them to the stack; with ADR 0005's Helm chart, as Kubernetes Secrets. For the host's own services, such as `envmgr`, Ansible writes each env file, mode `0600`, owned by that service's user (infra#10).
+- Nothing is committed in plain text, in any repo. Break-glass copies of the values that can't be regenerated, such as the Cloudflare token, stay in Filip's macOS Keychain.
+
+### The AWS account
+
+Set up and checked by Filip on 2026-11-20, with the KMS key decided on 2026-12-09 (platform#43).
+
+- **The account:** Filip's own account in an AWS-run organization. The organization's management account holds the billing and the credits. Its policies allow only `eu-north-1`, and they count the global STS endpoint as `us-east-1`, so anything that asks STS for credentials, such as the OIDC role in platform#45, uses `eu-north-1`'s endpoint.
+- **Console:** Filip signs in with his AWS Builder ID, protected by a passkey. The account has no root user and no root access keys.
+- **CLI:** the IAM user `filip`. Its access key lives in `aws-vault`'s own macOS keychain, unlocked with Touch ID, and every session also needs an MFA code; a session lasts 12 hours. The everyday profile hands `aws-vault`'s credentials to the AWS CLI, boto3 and Ansible, and `AWS_PROFILE=filip` makes it the default:
+
+  ```ini
+  [profile filip-iam]
+  region = eu-north-1
+  mfa_serial = arn:aws:iam::<account-id>:mfa/<device-name>
+
+  [profile filip]
+  region = eu-north-1
+  credential_process = aws-vault --biometrics --prompt=osascript export --format=json --duration=12h filip-iam
+  ```
+
+  `aws-vault add filip-iam` stores the key once. Then `aws sts get-caller-identity` answers as `user/filip`, and `aws ssm describe-parameters --region eu-north-1` lists the parameters' names.
+- **Encryption:** parameters use the AWS-managed `aws/ssm` key, which is free and already exists in `eu-north-1` (DECIDED 2026-12-09). A customer-managed key would cost $1 a month and only add a key policy on top of IAM.
+- **Budget:** "Monthly Budget", $20 a month, emails at 85 % and 100 % of actual spend and at 100 % of forecast. It filters out Credit and Refund records, so it counts usage before credits and warns even while the credits cover it.
+
 ## dev/
 
 `docker-compose.dev.yml` runs Postgres 18 with a named volume, and Caddy, so the stack runs on any laptop, Windows or Mac, without KVM (platform#5). `api` and `next dev` run on the host as usual, and Caddy puts them behind one origin, with the same routes as production. `api` uses the **fake** sandbox, so no broker is needed; RabbitMQ joins in Milestone 2. No sandbox runs locally: real sandboxes run on the staging sandbox host ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)).
