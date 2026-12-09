@@ -68,7 +68,7 @@ jobs:
     steps:
       - name: Create the update bot's token
         id: token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ inputs.app-id }}
           private-key: ${{ secrets.app-private-key }}
