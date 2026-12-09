@@ -296,7 +296,7 @@ Both live in the private [`infra`](https://github.com/kubernetes-learning-platfo
 
 ## dev/
 
-`docker-compose.dev.yml` runs Postgres 18 with a named volume, and Caddy, so the stack runs on any laptop, Windows or Mac, without KVM (platform#5). `api` and `next dev` run on the host as usual, and Caddy puts them behind one origin, with the same routes as production. `api` uses the **fake** sandbox, so no broker is needed; RabbitMQ joins in Milestone 2. No sandbox runs locally: real sandboxes run on the team's test VM.
+`docker-compose.dev.yml` runs Postgres 18 with a named volume, and Caddy, so the stack runs on any laptop, Windows or Mac, without KVM (platform#5). `api` and `next dev` run on the host as usual, and Caddy puts them behind one origin, with the same routes as production. `api` uses the **fake** sandbox, so no broker is needed; RabbitMQ joins in Milestone 2. No sandbox runs locally: real sandboxes run on the staging sandbox host ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)).
 
 ```bash
 docker compose -f dev/docker-compose.dev.yml up -d --wait
