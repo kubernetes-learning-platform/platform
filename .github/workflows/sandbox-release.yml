@@ -1,0 +1,161 @@
+name: sandbox-release
+
+# Publishes a sandbox release for a push to main: the binaries to a GitHub Release, SandboxClient to GitHub Packages, and the vX.Y.Z tag.
+on:
+  workflow_call:
+    inputs:
+      dotnet-version:
+        description: The .NET SDK version to install.
+        type: string
+        default: 10.0.x
+    outputs:
+      version:
+        description: The published version, or empty when nothing was published.
+        value: ${{ jobs.version.outputs.version }}
+
+permissions: {}
+
+jobs:
+  version:
+    name: Pick the version
+    permissions:
+      contents: read
+    uses: kubernetes-learning-platform/platform/.github/workflows/release-version.yml@main
+
+  binaries:
+    name: Build the binaries (${{ matrix.rid }})
+    needs: version
+    if: needs.version.outputs.version != ''
+    strategy:
+      matrix:
+        include:
+          - rid: linux-x64
+            runner: ubuntu-24.04
+          - rid: linux-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      RID: ${{ matrix.rid }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: ${{ inputs.dotnet-version }}
+
+      - name: Install the native toolchain
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang zlib1g-dev
+
+      - name: Publish the harness, envmgr and sbx
+        env:
+          GITHUB_PACKAGES_TOKEN: ${{ github.token }}
+        run: |
+          out="$RUNNER_TEMP/publish"
+          dist="$RUNNER_TEMP/dist"
+          mkdir -p "$dist"
+          dotnet publish src/KubernetesLearning.Harness --configuration Release --runtime "$RID" \
+            -p:Version="$VERSION" --output "$out/harness"
+          for project in EnvManager:envmgr Sbx:sbx; do
+            dotnet publish "src/KubernetesLearning.${project%%:*}" --configuration Release --runtime "$RID" \
+              --self-contained -p:PublishSingleFile=true -p:Version="$VERSION" --output "$out/${project##*:}"
+          done
+          for name in harness envmgr sbx; do
+            cp "$out/$name/$name" "$dist/$name-$RID"
+          done
+          ls -l "$dist"
+
+      - name: Upload the binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: binaries-${{ matrix.rid }}
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish the release
+    needs: [version, binaries]
+    if: needs.version.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: ${{ inputs.dotnet-version }}
+
+      - name: Pack SandboxClient
+        env:
+          GITHUB_PACKAGES_TOKEN: ${{ github.token }}
+        run: dotnet pack src/KubernetesLearning.SandboxClient --configuration Release -p:Version="$VERSION" --output "$RUNNER_TEMP/nupkg"
+
+      - name: Publish SandboxClient
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          dotnet nuget push "$RUNNER_TEMP/nupkg/*.nupkg" \
+            --source "https://nuget.pkg.github.com/$GITHUB_REPOSITORY_OWNER/index.json" \
+            --api-key "$GITHUB_TOKEN" \
+            --skip-duplicate
+
+      - name: Download the binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: binaries-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/dist
+
+      - name: Write the checksums
+        working-directory: ${{ runner.temp }}/dist
+        run: |
+          sha256sum -- * >SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Push the tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" >/dev/null 2>&1; then
+            echo "::notice title=Already tagged::v$VERSION exists."
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/v$VERSION" -f "sha=$GITHUB_SHA" >/dev/null
+
+      - name: Create the GitHub Release
+        working-directory: ${{ runner.temp }}/dist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice title=Already released::v$VERSION exists; replacing its files."
+            gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" --clobber -- *
+            gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false
+            exit 0
+          fi
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "v$VERSION" --generate-notes -- *

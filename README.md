@@ -4,7 +4,7 @@
 
 Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-platform/docs), a live Kubernetes lab with an optional AI helper. The [docs repository](https://github.com/kubernetes-learning-platform/docs) describes the overall system.
 
-**Owner:** Filip · **Status:** the CI workflows, the `contracts` release, the update bot and `lint/` exist; the rest lands in Milestone 1 and later. Nothing in here runs as a service.
+**Owner:** Filip · **Status:** the CI workflows, the `contracts` and `sandbox` releases, the update bot and `lint/` exist; the rest lands in Milestone 1 and later. Nothing in here runs as a service.
 
 ---
 
@@ -30,7 +30,7 @@ Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-pl
 3. Deploys run from the private `infra` repo, which also sets up every machine with Ansible ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)). Every release goes to staging on its own, and a chosen version goes to the course VM by hand.
 4. The VM is reached only over Tailscale. No port is open to the internet.
 
-Currently implemented: `pr-title.yml`, `copilot-review.yml`, `pr-assign.yml`, `dotnet-ci.yml`, `node-ci.yml`, `proto-ci.yml`, `proto-release.yml`, `platform-check.yml`, the update bot (`contracts-bump.yml`, `lint-sync.yml`, `update-push.yml`, `lint-updated.yml` and `.github/actions/update-branch/`) and `lint/`. The remaining sections describe the planned layout.
+Currently implemented: `pr-title.yml`, `copilot-review.yml`, `pr-assign.yml`, `dotnet-ci.yml`, `node-ci.yml`, `proto-ci.yml`, `proto-release.yml`, `release-version.yml`, `sandbox-release.yml`, `platform-check.yml`, the update bot (`contracts-bump.yml`, `lint-sync.yml`, `update-push.yml`, `lint-updated.yml` and `.github/actions/update-branch/`) and `lint/`. The remaining sections describe the planned layout.
 
 ## Reusable workflows
 
@@ -41,14 +41,14 @@ The workflows here are reusable (`on: workflow_call`), so the other repositories
 | `dotnet-ci.yml` | Lint copies, `dotnet format --verify-no-changes`, Release build | `sandbox`, `api` |
 | `node-ci.yml` | Lint copies, `npm ci`, `biome ci` (lint and format check), `npm run build`, `tsc --noEmit` | `web` |
 | `proto-ci.yml` | Lint copies, `buf lint`, `buf format`, and on PRs `buf breaking` against the base commit: a break fails unless the PR title has `!`, and the check is skipped while the base has no `.proto` files. Then `buf generate`, and the same .NET and TypeScript checks as the two workflows above for the two packages. | `contracts` |
-| `proto-release.yml` | On a push to `main`: picks the version from the commit subject, packs and publishes both packages to GitHub Packages, pushes the `vX.Y.Z` tag, and sends `contracts-published` to the consumers once the update bot App exists. Reruns are safe. | `contracts` |
+| `proto-release.yml` | On a push to `main`: picks the version with `release-version.yml`, packs and publishes both packages to GitHub Packages, pushes the `vX.Y.Z` tag, and sends `contracts-published` to the consumers once the update bot App exists. Reruns are safe. | `contracts` |
 | `contracts-bump.yml` | Sets a new `contracts` version, runs the repo's CI on it, then pushes `build(deps): bump contracts to X.Y.Z` to `main` with the update bot's token, or opens a PR from `deps/contracts-X.Y.Z` if the CI fails. Does nothing in a repo that doesn't reference `contracts`. See [Update bot](#update-bot). | `sandbox`, `api`, `web` |
 | `lint-sync.yml` | Runs `lint/sync.sh` at the `platform` commit sent after a change to `lint/`, with the flags in the repo's `.lint-sync`, runs the repo's CI, then pushes `chore: sync lint configs` to `main`, or opens a PR from `chore/lint-sync-<short sha>` if the CI fails. It pushes nothing when no copy changed. | `contracts`, `sandbox`, `api`, `web` |
 | `update-push.yml` | The shared last step of the two above: runs the repo's reusable CI on the update commit, then fast-forwards `main` to it, or opens the PR. | `contracts-bump.yml`, `lint-sync.yml` |
 | `lint-updated.yml` | Runs on pushes to `platform`'s `main` that change `lint/`, never on PRs, and sends `lint-updated` with the commit to `contracts`, `sandbox`, `api` and `web`. Skipped while `UPDATE_BOT_APP_ID` isn't set, like the notification in `proto-release.yml`. | `platform` |
 | `container-publish.yml` | buildx → GHCR, multi-arch, tagged with the commit SHA, and with the version on a tag. A merge to `main` publishes an image. | `api`, `web`, scenario images |
-| `release-version.yml` | Picks the next version from the commit subject; shared by `proto-release` and `sandbox-release` (platform#20) | `contracts`, `sandbox` |
-| `sandbox-release.yml` | On a `feat` or `fix` merge to `sandbox`'s `main`: the harness as Native AOT, and `envmgr` and `sbx` self-contained, for linux-x64 and linux-arm64 → GitHub Release, and `SandboxClient` → GitHub Packages (platform#20) | `sandbox` |
+| `release-version.yml` | Picks the version to publish from the pushed commit's subject, or none. See [Releases](#releases). | `proto-release.yml`, `sandbox-release.yml` |
+| `sandbox-release.yml` | On a push to `main` that `release-version.yml` gives a version: builds the harness as Native AOT, and `envmgr` and `sbx` as self-contained single files, for linux-x64 and linux-arm64 on native runners. Then publishes `KubernetesLearning.SandboxClient` to GitHub Packages, pushes the `vX.Y.Z` tag, and creates a GitHub Release with the six binaries and `SHA256SUMS`. Reruns are safe. | `sandbox` |
 | `sandbox-template.yml` | Builds the qcow2 sandbox template with Packer, with the pinned harness and scenario images. Runs on a **self-hosted runner** with KVM. Public repos can't use those runners, so it is started from the private `infra` repo. | `infra` |
 | `platform-check.yml` | Runs on `platform`'s own PRs: actionlint, shellcheck on every `*.sh`, and `lint/sync.sh --check .`. Required in `platform`'s ruleset. | `platform` |
 | `pr-title.yml` | Fails a PR whose title isn't a Conventional Commit (max 72 characters, no trailing period) | every repo |
@@ -90,6 +90,42 @@ A Node package needs a `package-lock.json`, a `build` script, and `@biomejs/biom
 `dotnet-ci.yml` and `node-ci.yml` grant `packages: read` and pass the caller's `GITHUB_TOKEN` to `dotnet restore` or `npm ci` as `GITHUB_PACKAGES_TOKEN`, which the repo's `nuget.config` or `.npmrc` reads to install the `contracts` packages. Every job that calls them, directly or through the update bot, grants `packages: read` too; a called job can't get a permission its caller didn't grant, so the workflow wouldn't start.
 
 The job names are fixed, so the check names don't change. Once a repository's `ci.yml` has run, add its check to that repository's `main` ruleset as required, next to the PR title check. Don't add it earlier: a required check that has never reported blocks every merge.
+
+## Releases
+
+`contracts` and `sandbox` publish a release for each merge to `main` whose squashed PR title calls for one. Nobody makes tags by hand. `release-version.yml` reads the pushed commit's subject:
+
+| Subject | Version |
+|---|---|
+| `feat:` or `fix:` | The latest `vX.Y.Z` tag with the patch bumped |
+| Any type with `!`, such as `feat!:` | The minor bumped while the major is 0, otherwise the major |
+| Any other type, such as `docs:`, `chore:`, `ci:` or `build(deps):` | Nothing is published |
+| A commit that already has a `vX.Y.Z` tag | That version again, so a rerun finishes a failed release |
+
+The first release of a repo is `0.1.0`. The caller's `release.yml` runs on pushes to `main`, grants `contents: write` and `packages: write`, and uses `concurrency: release` so two releases never race for the same tag:
+
+```yaml
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    permissions:
+      contents: write
+      packages: write
+    uses: kubernetes-learning-platform/platform/.github/workflows/sandbox-release.yml@main
+```
+
+A `sandbox` release holds `harness-<rid>`, `envmgr-<rid>` and `sbx-<rid>` for `linux-x64` and `linux-arm64`, plus `SHA256SUMS` for all six. Release files lose their executable bit, so whatever installs them sets it again. The binaries report the release's version, which the harness sends in `Hello`. `KubernetesLearning.SandboxClient` gets the same version on GitHub Packages, and a repo that restores it needs read access to it under the package's Manage Actions access, as for `contracts`.
 
 ## Lint configs
 
