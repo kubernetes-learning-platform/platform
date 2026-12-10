@@ -99,7 +99,7 @@ The job names are fixed, so the check names don't change. Once a repository's `c
 |---|---|
 | `feat:` or `fix:` | The latest `vX.Y.Z` tag with the patch bumped |
 | Any type with `!`, such as `feat!:` | The minor bumped while the major is 0, otherwise the major |
-| Any other type, such as `docs:`, `chore:`, `ci:` or `build(deps):` | Nothing is published |
+| Any other type, such as `docs:`, `chore:`, `ci:` or `build:` | Nothing is published |
 | A commit that already has a `vX.Y.Z` tag | That version again, so a rerun finishes a failed release |
 
 The first release of a repo is `0.1.0`. The caller's `release.yml` runs on pushes to `main`, grants `contents: write` and `packages: write`, and uses `concurrency: release` so two releases never race for the same tag:
@@ -272,8 +272,8 @@ Dependabot keeps the third-party dependencies current; the [update bot](#update-
 | `contracts` | GitHub Actions, NuGet (`dotnet/`), npm (`ts/`) |
 
 - **Weekly, one grouped PR per ecosystem,** labelled `ci` or `build`, so they don't flood the repos.
-- **Titles** are `ci(deps): …` for actions and `build(deps): …` for packages. They pass `pr-title.yml`, and neither type publishes a `contracts` or `sandbox` release.
-- **Ignored:** `KubernetesLearning.*` and `@kubernetes-learning-platform/*`, which the update bot handles; `@biomejs/biome`, pinned to the version in `lint/biome.json`'s `$schema`; and major versions of `Microsoft.*` and `Npgsql*`, which follow the .NET 10 SDK.
+- **Titles** are `ci: bump …` for actions and `build: bump …` for packages. They pass `pr-title.yml`, and neither type publishes a `contracts` or `sandbox` release.
+- **Ignored:** `KubernetesLearning.*` and `@kubernetes-learning-platform/*`, which the update bot handles; `@biomejs/biome`, pinned to the version in `lint/biome.json`'s `$schema`; major versions of `Microsoft.*` and `Npgsql*`, which follow the .NET 10 SDK; and, in `web`, major versions of `@types/node`, which follow the Node version it runs.
 - **Pinned actions:** every third-party action is pinned to a full commit SHA with its version in a comment, such as `actions/checkout@3d3c42e… # v7.0.1`, so Dependabot updates both. `platform`'s own workflows are called at `@main` and left alone.
 - **GitHub Packages:** Dependabot reads them through the same Manage Actions access grants as CI, so it needs no token of its own.
 
