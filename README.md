@@ -260,6 +260,23 @@ The bot is an organization-owned GitHub App. Workflows read its client ID from t
 - **Bypass:** the App is on the `main` ruleset bypass list in `contracts`, `sandbox`, `api` and `web`, and in no other repo.
 - **Never on PRs:** `lint-updated.yml` runs only on pushes to `main`, and the callers run only on `repository_dispatch`, so no PR code ever runs with the App's key.
 
+## Dependabot
+
+Dependabot keeps the third-party dependencies current; the [update bot](#update-bot) keeps our own (`contracts` and the lint configs). Every repo has a `.github/dependabot.yml` (platform#22):
+
+| Repo | Ecosystems |
+|---|---|
+| `platform`, `infra`, `docs` | GitHub Actions |
+| `sandbox`, `api` | GitHub Actions, NuGet |
+| `web` | GitHub Actions, npm |
+| `contracts` | GitHub Actions, NuGet (`dotnet/`), npm (`ts/`) |
+
+- **Weekly, one grouped PR per ecosystem,** labelled `ci` or `build`, so they don't flood the repos.
+- **Titles** are `ci(deps): …` for actions and `build(deps): …` for packages. They pass `pr-title.yml`, and neither type publishes a `contracts` or `sandbox` release.
+- **Ignored:** `KubernetesLearning.*` and `@kubernetes-learning-platform/*`, which the update bot handles; `@biomejs/biome`, pinned to the version in `lint/biome.json`'s `$schema`; and major versions of `Microsoft.*` and `Npgsql*`, which follow the .NET 10 SDK.
+- **Pinned actions:** every third-party action is pinned to a full commit SHA with its version in a comment, such as `actions/checkout@3d3c42e… # v7.0.1`, so Dependabot updates both. `platform`'s own workflows are called at `@main` and left alone.
+- **GitHub Packages:** Dependabot reads them through the same Manage Actions access grants as CI, so it needs no token of its own.
+
 ## Conventions
 
 - **Conventional Commits, strictly:** `feat: short description`. One line, no body, no co-author trailers.
