@@ -51,7 +51,7 @@ The workflows here are reusable (`on: workflow_call`), so the other repositories
 | `sandbox-release.yml` | On a push to `main` that `release-version.yml` gives a version: builds the harness as Native AOT, and `envmgr` and `sbx` as self-contained single files, for linux-x64 and linux-arm64 on native runners. Then publishes `KubernetesLearning.SandboxClient` to GitHub Packages, pushes the `vX.Y.Z` tag, and creates a GitHub Release with the six binaries and `SHA256SUMS`. Reruns are safe. | `sandbox` |
 | `sandbox-template.yml` | Builds the qcow2 sandbox template with Packer, with the pinned harness and scenario images. Runs on a **self-hosted runner** with KVM. Public repos can't use those runners, so it is started from the private `infra` repo. | `infra` |
 | `platform-check.yml` | Runs on `platform`'s own PRs: actionlint, shellcheck on every `*.sh`, and `lint/sync.sh --check .`. Required in `platform`'s ruleset. | `platform` |
-| `pr-title.yml` | Fails a PR whose title isn't a Conventional Commit (max 72 characters, no trailing period) | every repo |
+| `pr-title.yml` | Fails a PR whose title isn't a Conventional Commit (max 72 characters except for Dependabot, no trailing period) | every repo |
 | `pr-assign.yml` | Assigns each PR to the person who opened it. Skips forks and bots. | every repo |
 | `copilot-review.yml` | Requests one Copilot review when a `feat` PR opens or is marked ready. Skips other types, drafts, bots, Markdown-only PRs and the `skip-copilot` label. | every repo |
 
