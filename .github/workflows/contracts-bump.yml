@@ -50,7 +50,7 @@ jobs:
             exit 1
           fi
           echo "branch=deps/contracts-$VERSION" >>"$GITHUB_OUTPUT"
-          echo "title=build(deps): bump contracts to $VERSION" >>"$GITHUB_OUTPUT"
+          echo "title=build: bump contracts to $VERSION" >>"$GITHUB_OUTPUT"
 
       - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
