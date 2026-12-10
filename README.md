@@ -272,6 +272,20 @@ The bot is an organization-owned GitHub App. Workflows read its client ID from t
 - Types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`, `style`.
 - **AI agents:** every repo has an `AGENTS.md` that explains the repo and these rules, and a `CLAUDE.md` symlinked to it. Agents ask before creating a branch or committing. The commit, branch and PR rules are identical in all six; change them everywhere at once.
 
+## Labels
+
+Every repo has the same labels, defined in `scripts/labels.json`: one per Conventional Commit type the team uses (`feat`, `fix`, `docs`, `build`, `ci`, `chore`, `refactor`, `test`), `setup` for starting setup, and `skip-copilot`, which `copilot-review.yml` checks. GitHub's default labels are removed. Dependabot puts its own PRs under `build` or `ci`.
+
+`scripts/sync-labels.sh` applies the file to every repo in the organization that has issues, or only to the repos named, and deletes labels that aren't in the file unless an issue or PR still uses them. It runs as Filip with `gh`, like the playbook, because labels need Issues access, which the update bot App doesn't have. Change `labels.json` in a PR, then run it:
+
+```bash
+scripts/sync-labels.sh --dry-run
+```
+
+```bash
+scripts/sync-labels.sh
+```
+
 ## The course VM
 
 One course-provided VM (16 vCPU, 32 GB RAM, full root access) runs everything ([ADR 0003](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0003-course-vm-hosting.md)). Nothing is public.
@@ -372,6 +386,7 @@ platform/
 ├── .github/workflows/     # the reusable workflows above
 ├── .github/actions/       # update-branch, the update bot's commit step
 ├── lint/                  # .editorconfig, Directory.Build.props, biome.json, sync.sh
+├── scripts/               # labels.json and sync-labels.sh, the labels of every repo
 └── dev/                   # local dev Compose
 ```
 
