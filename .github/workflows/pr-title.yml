@@ -1,6 +1,6 @@
 name: pr-title
 
-# Fails a PR whose title isn't a Conventional Commit of at most 72 characters.
+# Fails a PR whose title isn't a Conventional Commit of at most 72 characters (any length for Dependabot).
 on:
   workflow_call:
   pull_request:
@@ -17,6 +17,7 @@ jobs:
       - name: Check the PR title
         env:
           TITLE: ${{ github.event.pull_request.title }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           types='feat|fix|docs|refactor|perf|test|build|ci|chore|revert|style'
           pattern="^($types)(\([a-z0-9-]+\))?!?: [^ ](.*[^ .])?$"
@@ -25,7 +26,7 @@ jobs:
             echo "::error title=PR title is not a Conventional Commit::Got \"$TITLE\". Use \"type: short description\", e.g. \"feat: add warm pool\". Types: ${types//|/, }. No period at the end."
             exit 1
           fi
-          if (( ${#TITLE} > 72 )); then
+          if [[ "$AUTHOR" != 'dependabot[bot]' ]] && (( ${#TITLE} > 72 )); then
             echo "::error title=PR title is too long::${#TITLE} characters, the limit is 72."
             exit 1
           fi
