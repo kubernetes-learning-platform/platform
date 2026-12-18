@@ -1,6 +1,6 @@
 name: sandbox-release
 
-# Publishes a sandbox release for a push to main: the binaries to a GitHub Release, SandboxClient to GitHub Packages, and the vX.Y.Z tag.
+# Builds a sandbox release for a push to main, its binaries, SandboxClient and images side by side, and publishes it once all of them are built.
 on:
   workflow_call:
     inputs:
@@ -77,6 +77,21 @@ jobs:
           done
           ls -l "$dist"
 
+      - name: Pack SandboxClient
+        if: matrix.rid == 'linux-x64'
+        env:
+          GITHUB_PACKAGES_TOKEN: ${{ github.token }}
+        run: dotnet pack src/KubernetesLearning.SandboxClient --configuration Release -p:Version="$VERSION" --output "$RUNNER_TEMP/nupkg"
+
+      - name: Upload SandboxClient
+        if: matrix.rid == 'linux-x64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandbox-client
+          path: ${{ runner.temp }}/nupkg/
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Upload the binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -85,9 +100,36 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  node-image:
+    name: Node image
+    needs: version
+    if: needs.version.outputs.version != ''
+    permissions:
+      contents: read
+      packages: write
+    uses: kubernetes-learning-platform/platform/.github/workflows/container-publish.yml@main
+    with:
+      image: sandbox-node
+      context: images/node
+      version: ${{ needs.version.outputs.version }}
+      cache-mode: max
+
+  workstation-image:
+    name: Workstation image
+    needs: version
+    if: needs.version.outputs.version != ''
+    permissions:
+      contents: read
+      packages: write
+    uses: kubernetes-learning-platform/platform/.github/workflows/container-publish.yml@main
+    with:
+      image: sandbox-workstation
+      dockerfile: images/workstation/Dockerfile
+      version: ${{ needs.version.outputs.version }}
+
   publish:
     name: Publish the release
-    needs: [version, binaries]
+    needs: [version, binaries, node-image, workstation-image]
     if: needs.version.outputs.version != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -99,20 +141,11 @@ jobs:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
     steps:
-      - name: Check out the repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download SandboxClient
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
-
-      - name: Install .NET
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: ${{ inputs.dotnet-version }}
-
-      - name: Pack SandboxClient
-        env:
-          GITHUB_PACKAGES_TOKEN: ${{ github.token }}
-        run: dotnet pack src/KubernetesLearning.SandboxClient --configuration Release -p:Version="$VERSION" --output "$RUNNER_TEMP/nupkg"
+          name: sandbox-client
+          path: ${{ runner.temp }}/nupkg
 
       - name: Publish SandboxClient
         env:

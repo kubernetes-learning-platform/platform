@@ -48,7 +48,7 @@ The workflows here are reusable (`on: workflow_call`), so the other repositories
 | `lint-updated.yml` | Runs on pushes to `platform`'s `main` that change `lint/`, never on PRs, and sends `lint-updated` with the commit to `contracts`, `sandbox`, `api` and `web`. Skipped while `UPDATE_BOT_APP_ID` isn't set, like the notification in `proto-release.yml`. | `platform` |
 | `container-publish.yml` | Builds an image with buildx on native x64 and arm64 runners, pushes each by digest, then joins them into one multi-arch image on GHCR, tagged with the commit SHA, and `vX.Y.Z` when given a version. Never `latest`, and never from a pull request. See [Container images](#container-images). | `sandbox` (node and workstation images, from sandbox#12 and #13), later `api`, `web` and scenario images |
 | `release-version.yml` | Picks the version to publish from the pushed commit's subject, or none. See [Releases](#releases). | `proto-release.yml`, `sandbox-release.yml` |
-| `sandbox-release.yml` | On a push to `main` that `release-version.yml` gives a version: builds the harness as Native AOT, and `envmgr` and `sbx` as self-contained single files, for linux-x64 and linux-arm64 on native runners. Then publishes `KubernetesLearning.SandboxClient` to GitHub Packages, pushes the `vX.Y.Z` tag, and creates a GitHub Release with the six binaries and `SHA256SUMS`. Reruns are safe. | `sandbox` |
+| `sandbox-release.yml` | On a push to `main` that `release-version.yml` gives a version: builds the harness as Native AOT, and `envmgr` and `sbx` as self-contained single files, for linux-x64 and linux-arm64 on native runners, and next to them the `sandbox-node` and `sandbox-workstation` images through `container-publish.yml`. Once all of that is built, publishes `KubernetesLearning.SandboxClient` to GitHub Packages, pushes the `vX.Y.Z` tag, and creates a GitHub Release with the six binaries and `SHA256SUMS`. Reruns are safe. | `sandbox` |
 | `sandbox-template.yml` | Builds the qcow2 sandbox template with Packer, with the pinned harness and scenario images. Runs on a **self-hosted runner** with KVM. Public repos can't use those runners, so it is started from the private `infra` repo. | `infra` |
 | `platform-check.yml` | Runs on `platform`'s own PRs: actionlint, shellcheck on every `*.sh`, and `lint/sync.sh --check .`. Required in `platform`'s ruleset. | `platform` |
 | `pr-title.yml` | Fails a PR whose title isn't a Conventional Commit (max 72 characters except for Dependabot, no trailing period) | every repo |
@@ -93,9 +93,9 @@ The job names are fixed, so the check names don't change. Once a repository's `c
 
 ## Container images
 
-`container-publish.yml` publishes one image to `ghcr.io/<owner>/<image>`. Its inputs are `image` (the name, such as `api` or `sandbox-node`), `context` (`.`), `dockerfile` (empty: the `Dockerfile` in the context) and `version` (empty, or `X.Y.Z`). Its output, `digest`, is the multi-arch index's digest, for pinning an image as `image@sha256:…`.
+`container-publish.yml` publishes one image to `ghcr.io/<owner>/<image>`. Its inputs are `image` (the name, such as `api` or `sandbox-node`), `context` (`.`), `dockerfile` (empty: the `Dockerfile` in the context), `version` (empty, or `X.Y.Z`) and `cache-mode` (`min` or `max`). Its output, `digest`, is the multi-arch index's digest, for pinning an image as `image@sha256:…`.
 
-- **Build:** one job per architecture, `linux/amd64` on `ubuntu-24.04` and `linux/arm64` on `ubuntu-24.04-arm`, so nothing is emulated. Each pushes its image by digest only, with no tag, and keeps a GitHub Actions cache per image and architecture.
+- **Build:** one job per architecture, `linux/amd64` on `ubuntu-24.04` and `linux/arm64` on `ubuntu-24.04-arm`, so nothing is emulated. Each pushes its image by digest only, with no tag, and keeps a GitHub Actions cache per image and architecture. `cache-mode: min` keeps the image's own layers. `max` keeps every build stage too, which is slow with an SDK stage: saving one took 95 s, and downloading it again takes 9 s. `sandbox-node` uses `max`, so a release that doesn't change it keeps the same layers and a host pulls nothing new.
 - **Tag:** a last job joins the two digests into one multi-arch index with `docker buildx imagetools create`, and tags it with the commit SHA, and with `vX.Y.Z` when `version` is set. Nothing is ever tagged `latest`, so a deploy always names an exact image.
 - **Pull requests:** the workflow fails when called from a pull request. PR CI only builds the project; images come from pushes to `main` and from tags.
 - **Labels:** `org.opencontainers.image.source`, `revision` and, with a version, `version`. The source label links the package to the calling repo, so the package inherits that repo's access permissions, though not its visibility.
@@ -159,6 +159,8 @@ jobs:
       packages: write
     uses: kubernetes-learning-platform/platform/.github/workflows/sandbox-release.yml@main
 ```
+
+For `sandbox`, the binaries, the package and the node and workstation images are built side by side, and only when all of them are built does the last job push the package and the tag and create the GitHub Release. So a build that fails publishes no release, though an image may already have its `vX.Y.Z` tag, which the next run overwrites.
 
 A `sandbox` release holds `harness-<rid>`, `envmgr-<rid>` and `sbx-<rid>` for `linux-x64` and `linux-arm64`, plus `SHA256SUMS` for all six. Release files lose their executable bit, so whatever installs them sets it again. The binaries report the release's version, which the harness sends in `Hello`. `KubernetesLearning.SandboxClient` gets the same version on GitHub Packages, and a repo that restores it needs read access to it under the package's Manage Actions access, as for `contracts`.
 
