@@ -17,7 +17,7 @@ on:
         type: string
         default: ""
       version:
-        description: A release version, X.Y.Z, which also tags the image vX.Y.Z. Empty tags it with the commit SHA only.
+        description: A release version, X.Y.Z, which also tags the image vX.Y.Z and reaches the Dockerfile as the VERSION build argument. Empty tags it with the commit SHA only.
         type: string
         default: ""
     outputs:
@@ -91,6 +91,7 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             ${{ inputs.version != '' && format('org.opencontainers.image.version={0}', inputs.version) || '' }}
+          build-args: ${{ inputs.version != '' && format('VERSION={0}', inputs.version) || '' }}
           secrets: |
             github-packages-token=${{ github.token }}
           cache-from: type=gha,scope=${{ inputs.image }}-${{ matrix.arch }}
