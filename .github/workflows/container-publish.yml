@@ -20,6 +20,10 @@ on:
         description: A release version, X.Y.Z, which also tags the image vX.Y.Z and reaches the Dockerfile as the VERSION build argument. Empty tags it with the commit SHA only.
         type: string
         default: ""
+      cache-mode:
+        description: What the build cache keeps, min for the image's own layers or max for every build stage too. Saving an SDK stage takes longer than downloading it again.
+        type: string
+        default: min
     outputs:
       digest:
         description: The digest of the multi-arch image index, for pinning it as image@digest.
@@ -50,6 +54,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           NAME: ${{ inputs.image }}
           VERSION: ${{ inputs.version }}
+          CACHE_MODE: ${{ inputs.cache-mode }}
         run: |
           if [[ $EVENT == pull_request* ]]; then
             echo "::error::Images are published from pushes to main and from tags, never from a pull request."
@@ -61,6 +66,10 @@ jobs:
           fi
           if [[ -n $VERSION && ! $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::version must look like X.Y.Z, not '$VERSION'."
+            exit 1
+          fi
+          if [[ $CACHE_MODE != min && $CACHE_MODE != max ]]; then
+            echo "::error::cache-mode must be min or max, not '$CACHE_MODE'."
             exit 1
           fi
 
@@ -95,7 +104,7 @@ jobs:
           secrets: |
             github-packages-token=${{ github.token }}
           cache-from: type=gha,scope=${{ inputs.image }}-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=${{ inputs.image }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=${{ inputs.cache-mode }},scope=${{ inputs.image }}-${{ matrix.arch }}
 
       - name: Save the digest
         env:
