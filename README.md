@@ -100,6 +100,7 @@ The job names are fixed, so the check names don't change. Once a repository's `c
 - **Pull requests:** the workflow fails when called from a pull request. PR CI only builds the project; images come from pushes to `main` and from tags.
 - **Labels:** `org.opencontainers.image.source`, `revision` and, with a version, `version`. The source label links the package to the calling repo, so the package inherits that repo's access permissions, though not its visibility.
 - **Build secret:** the caller's `GITHUB_TOKEN` is passed as the `github-packages-token` build secret, which the `api` and `web` Dockerfiles use to restore the `contracts` packages; it never ends up in an image layer.
+- **Version:** with `version` set, the build gets it as the `VERSION` build argument. A Dockerfile that builds a versioned program declares `ARG VERSION` with a default for local builds; the others ignore it.
 - **Visibility:** GHCR creates a new package private, and there is no API to change that. To make one public, change it once in the package's settings (Danger Zone, Change visibility) after its first publish; the organization must allow public packages. The sandbox's node and workstation images are public (Filip, 2026-12-17), so the staging sandbox host pulls them with no login.
 
 A caller grants `contents: read` and `packages: write`. A repo that publishes on every push to `main`:
