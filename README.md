@@ -15,22 +15,22 @@ Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-pl
   <img src="assets/platform-light.svg" width="100%" alt="Left to right: the contracts, sandbox, api and web repos call four reusable workflows in platform. proto-ci publishes to GitHub Packages, release-binary publishes envmgr and the harness to GitHub Releases, sandbox-template builds the sandbox template, and container-publish pushes the api and web images to GHCR. The releases, the template and the images all end up on the course VM, which the team reaches over Tailscale.">
 </picture>
 
-`platform` contains what the other repositories share apart from product code: CI workflows, lint rules, the VM install script and deployment files. Nothing in this repository runs as a service.
+`platform` holds what the other repos share, apart from product code: CI workflows, lint rules, the VM install script and deployment files. Nothing here runs as a service.
 
 | Folder | Purpose |
 |---|---|
-| `.github/workflows/` | Reusable CI workflows called by every repository |
+| `.github/workflows/` | Reusable CI workflows that every repo calls |
 | `lint/` | Shared formatting and analysis rules for C#, TypeScript and Protobuf |
 | `dev/` | Docker Compose file for local development |
 
 ### Delivery path
 
-1. A pull request in any repository runs a workflow from this repository. The calling CI file is about ten lines.
-2. A merge or a tag publishes that repository's outputs: packages from `contracts`, binaries and the sandbox template from `sandbox`, container images from `api` and `web`.
+1. A pull request in any repo runs a workflow from this one. The CI file that calls it is about ten lines.
+2. A merge or a tag publishes what that repo produces: packages from `contracts`, binaries and the sandbox template from `sandbox`, container images from `api` and `web`.
 3. Deploys run from the private `infra` repo, which also sets up every machine with Ansible ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)). Every release goes to staging on its own, and a chosen version goes to the course VM by hand.
 4. The VM is reached only over Tailscale. No port is open to the internet.
 
-Currently implemented: `pr-title.yml`, `copilot-review.yml`, `pr-assign.yml`, `dotnet-ci.yml`, `node-ci.yml`, `proto-ci.yml`, `proto-release.yml`, `release-version.yml`, `sandbox-release.yml`, `container-publish.yml`, `platform-check.yml`, the update bot (`contracts-bump.yml`, `lint-sync.yml`, `update-push.yml`, `lint-updated.yml` and `.github/actions/update-branch/`), `lint/` and the dev Compose in `dev/`. The remaining sections describe the planned layout.
+Built so far: `pr-title.yml`, `copilot-review.yml`, `pr-assign.yml`, `dotnet-ci.yml`, `node-ci.yml`, `proto-ci.yml`, `proto-release.yml`, `release-version.yml`, `sandbox-release.yml`, `container-publish.yml`, `platform-check.yml`, the update bot (`contracts-bump.yml`, `lint-sync.yml`, `update-push.yml`, `lint-updated.yml` and `.github/actions/update-branch/`), `lint/` and the dev Compose in `dev/`. The remaining sections describe the planned layout.
 
 ## Reusable workflows
 
@@ -217,7 +217,7 @@ Both reusable workflows work the same way:
 2. Commit the change through the GitHub API with the update bot's token (`.github/actions/update-branch/`), on top of `main`, to the update branch: `deps/contracts-X.Y.Z`, `deps/sandbox-client-X.Y.Z` or `chore/lint-sync-<short sha>`. GitHub signs commits the App makes through the API, so they show as verified like the rest of `main`.
 3. `update-push.yml` runs the repo's reusable CI (`dotnet-ci`, `node-ci` or `proto-ci`) on that commit, the same checks a PR gets. Tests come with them once the CI runs tests.
 4. If the CI passes, it fast-forwards `main` to the commit and deletes the branch. The App is on the `main` ruleset's bypass list, so this needs no PR. The push to `main` triggers the repo's `push` workflows like any merge.
-5. If the CI fails, or `main` moved meanwhile, it opens a PR from the update branch instead, assigned to the users who own `*` in the repo's `.github/CODEOWNERS`. If that PR is already open, the branch just gets the new commit.
+5. If the CI fails, or `main` moved meanwhile, it opens a PR from the update branch instead, assigned to the users who own `*` in the repo's `.github/CODEOWNERS`. If that PR is already open, the branch gets the new commit.
 
 Only the checks in the reusable CI run. Extra jobs in a repo's own `ci.yml`, such as `sandbox`'s Native AOT publish, run only on PRs.
 
