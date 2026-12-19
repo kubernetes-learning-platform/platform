@@ -409,28 +409,33 @@ Set up and checked by Filip on 2026-11-20, with the KMS key decided on 2026-12-0
 
 ## dev/
 
-`docker-compose.dev.yml` runs Postgres 18 with a named volume, and Caddy, so the stack runs on any laptop, Windows or Mac, without KVM (platform#5). `api` and `next dev` run on the host as usual, and Caddy puts them behind one origin, with the same routes as production. `api` uses the **fake** sandbox, so no broker is needed; RabbitMQ joins in Milestone 2. No sandbox runs locally: real sandboxes run on the staging sandbox host ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)).
+`docker-compose.dev.yml` runs Postgres 18 and RabbitMQ 4, each with a named volume, and Caddy, so the stack runs on any laptop, Windows or Mac, without KVM (platform#5). `api` and `next dev` run on the host as usual, and Caddy puts them behind one origin, with the same routes as production. `api` uses the **fake** sandbox, which needs no broker; RabbitMQ is there for building and checking `Sandbox__Mode=Real` (platform#56). No sandbox runs locally: real sandboxes run on the staging sandbox host ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)).
 
 ```bash
 docker compose -f dev/docker-compose.dev.yml up -d --wait
 docker compose -f dev/docker-compose.dev.yml down
 ```
 
-`down` keeps the database; `down -v` deletes it.
+`--wait` returns once Postgres and RabbitMQ accept connections. `down` keeps the database and the queues; `down -v` deletes both.
 
 | Address | Goes to |
 |---|---|
 | `http://localhost:8080/api/*` and `/ws/*` | `api` on the host, port 5149 (`dotnet run`), WebSockets included |
 | `http://localhost:8080/`, everything else | `next dev` on the host, port 3000, hot reload included |
 | `localhost:5432` | Postgres, database `kubelab`, user `kubelab` |
+| `localhost:5672` | RabbitMQ, user `kubelab`, the default vhost `/` |
+| `http://localhost:15672` | RabbitMQ's management UI, to look at queues and messages. Sign in as `kubelab`, password `kubelab`. |
 
 `api` connects with:
 
 ```
 ConnectionStrings__Db=Host=localhost;Port=5432;Database=kubelab;Username=kubelab;Password=kubelab
+RabbitMq__Url=amqp://kubelab:kubelab@localhost:5672
 ```
 
-These credentials are local-only defaults, not a secret: both ports are published on `127.0.0.1` only. Caddy reaches the host through `host.docker.internal`, which Docker Desktop and OrbStack provide; the Compose file also maps it to `host-gateway` for Linux, where `api` and `next dev` then have to listen on all interfaces. A route whose app isn't running returns 502.
+`RabbitMq__Url` is only for `Sandbox__Mode=Real`, which `api` gets with api#26.
+
+These credentials are local-only defaults, not a secret: every port is published on `127.0.0.1` only. Caddy reaches the host through `host.docker.internal`, which Docker Desktop and OrbStack provide; the Compose file also maps it to `host-gateway` for Linux, where `api` and `next dev` then have to listen on all interfaces. A route whose app isn't running returns 502.
 
 ## Layout
 
