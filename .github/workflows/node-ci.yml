@@ -1,6 +1,6 @@
 name: node-ci
 
-# Checks a TypeScript repo: its lint copies, Biome, the build and the types.
+# Checks a TypeScript repo: its lint copies, Biome, the build, the types and its tests.
 on:
   workflow_call:
     inputs:
@@ -72,3 +72,6 @@ jobs:
 
       - name: Check types
         run: npm exec --no -- tsc --noEmit
+
+      - name: Run the tests, if there are any
+        run: npm test --if-present
