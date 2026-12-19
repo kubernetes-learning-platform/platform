@@ -39,7 +39,7 @@ The workflows here are reusable (`on: workflow_call`), so the other repositories
 | Workflow | Does | Used by |
 |---|---|---|
 | `dotnet-ci.yml` | Lint copies, `dotnet format --verify-no-changes`, Release build | `sandbox`, `api` |
-| `node-ci.yml` | Lint copies, `npm ci`, `biome ci` (lint and format check), `npm run build`, `tsc --noEmit` | `web` |
+| `node-ci.yml` | Lint copies, `npm ci`, `biome ci` (lint and format check), `npm run build`, `tsc --noEmit`, and `npm test` when `package.json` has a `test` script | `web` |
 | `proto-ci.yml` | Lint copies, `buf lint`, `buf format`, and on PRs `buf breaking` against the base commit: a break fails unless the PR title has `!`, and the check is skipped while the base has no `.proto` files. Then `buf generate`, and the same .NET and TypeScript checks as the two workflows above for the two packages. | `contracts` |
 | `proto-release.yml` | On a push to `main`: picks the version with `release-version.yml`, packs and publishes both packages to GitHub Packages, pushes the `vX.Y.Z` tag, and sends `contracts-published` to the consumers once the update bot App exists. Reruns are safe. | `contracts` |
 | `contracts-bump.yml` | Sets a new version of `contracts`, or of `SandboxClient` with `package: sandbox-client`, runs the repo's CI on it, then pushes `build: bump contracts to X.Y.Z` to `main` with the update bot's token, or opens a PR from `deps/contracts-X.Y.Z` if the CI fails. Does nothing in a repo that doesn't reference the package. See [Update bot](#update-bot). | `sandbox`, `api`, `web` |
@@ -55,7 +55,7 @@ The workflows here are reusable (`on: workflow_call`), so the other repositories
 | `pr-assign.yml` | Assigns each PR to the person who opened it. Skips forks and bots. | every repo |
 | `copilot-review.yml` | Requests one Copilot review when a `feat` PR opens or is marked ready. Skips other types, drafts, bots, Markdown-only PRs and the `skip-copilot` label. | every repo |
 
-"Lint copies" means the workflow fetches `platform` at the commit in the repo's `.lint-sync` and runs `lint/sync.sh --check` with the repo's flags, so a hand edit fails. None of the CI workflows runs tests yet; a test step comes once the repos have tests.
+"Lint copies" means the workflow fetches `platform` at the commit in the repo's `.lint-sync` and runs `lint/sync.sh --check` with the repo's flags, so a hand edit fails. `node-ci.yml` runs a repo's tests. `dotnet-ci.yml` doesn't yet; its test step comes once the .NET repos have tests (platform#42).
 
 A repository's `ci.yml`:
 
@@ -215,7 +215,7 @@ Both reusable workflows work the same way:
 
 1. Check out the repo's `main`, make the change, and stop if nothing changed.
 2. Commit the change through the GitHub API with the update bot's token (`.github/actions/update-branch/`), on top of `main`, to the update branch: `deps/contracts-X.Y.Z`, `deps/sandbox-client-X.Y.Z` or `chore/lint-sync-<short sha>`. GitHub signs commits the App makes through the API, so they show as verified like the rest of `main`.
-3. `update-push.yml` runs the repo's reusable CI (`dotnet-ci`, `node-ci` or `proto-ci`) on that commit, the same checks a PR gets. Tests come with them once the CI runs tests.
+3. `update-push.yml` runs the repo's reusable CI (`dotnet-ci`, `node-ci` or `proto-ci`) on that commit, the same checks a PR gets. In `web` that includes the tests, so an update that breaks one opens a PR instead of landing on `main`.
 4. If the CI passes, it fast-forwards `main` to the commit and deletes the branch. The App is on the `main` ruleset's bypass list, so this needs no PR. The push to `main` triggers the repo's `push` workflows like any merge.
 5. If the CI fails, or `main` moved meanwhile, it opens a PR from the update branch instead, assigned to the users who own `*` in the repo's `.github/CODEOWNERS`. If that PR is already open, the branch gets the new commit.
 
