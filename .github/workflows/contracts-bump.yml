@@ -1,13 +1,17 @@
 name: contracts-bump
 
-# Moves a repo to a new contracts version, then pushes it to main or opens a PR through update-push.yml.
+# Moves a repo to a new version of contracts or SandboxClient, then pushes it to main or opens a PR through update-push.yml.
 on:
   workflow_call:
     inputs:
       version:
-        description: The contracts version to move to, as X.Y.Z.
+        description: The version to move to, as X.Y.Z.
         type: string
         required: true
+      package:
+        description: What to move, contracts or sandbox-client.
+        type: string
+        default: contracts
       ci:
         description: The reusable CI that checks the bump, as in the repo's ci.yml. dotnet-ci, node-ci or proto-ci.
         type: string
@@ -21,7 +25,7 @@ permissions: {}
 
 jobs:
   bump:
-    name: Set the contracts version
+    name: Set the ${{ inputs.package }} version
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -31,14 +35,12 @@ jobs:
       branch: ${{ steps.inputs.outputs.branch }}
       title: ${{ steps.inputs.outputs.title }}
       sha: ${{ steps.commit.outputs.sha }}
-    env:
-      NUGET_ID: KubernetesLearning.Contracts
-      NPM_NAME: "@kubernetes-learning-platform/contracts"
     steps:
       - name: Check the inputs
         id: inputs
         env:
           VERSION: ${{ inputs.version }}
+          PACKAGE: ${{ inputs.package }}
           CI: ${{ inputs.ci }}
         run: |
           if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
@@ -49,8 +51,26 @@ jobs:
             echo "::error::\"$CI\" is not dotnet-ci, node-ci or proto-ci."
             exit 1
           fi
-          echo "branch=deps/contracts-$VERSION" >>"$GITHUB_OUTPUT"
-          echo "title=build: bump contracts to $VERSION" >>"$GITHUB_OUTPUT"
+          case "$PACKAGE" in
+            contracts)
+              nuget_id=KubernetesLearning.Contracts
+              npm_name=@kubernetes-learning-platform/contracts
+              ;;
+            sandbox-client)
+              nuget_id=KubernetesLearning.SandboxClient
+              npm_name=
+              ;;
+            *)
+              echo "::error::\"$PACKAGE\" is not contracts or sandbox-client."
+              exit 1
+              ;;
+          esac
+          {
+            echo "NUGET_ID=$nuget_id"
+            echo "NPM_NAME=$npm_name"
+          } >>"$GITHUB_ENV"
+          echo "branch=deps/$PACKAGE-$VERSION" >>"$GITHUB_OUTPUT"
+          echo "title=build: bump $PACKAGE to $VERSION" >>"$GITHUB_OUTPUT"
 
       - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,23 +78,24 @@ jobs:
           ref: main
           persist-credentials: false
 
-      - name: Find the contracts references
+      - name: Find the references
         id: find
         env:
           VERSION: ${{ inputs.version }}
-          LISTS: ${{ runner.temp }}/contracts
+          PACKAGE: ${{ inputs.package }}
+          LISTS: ${{ runner.temp }}/references
         run: |
           mkdir -p "$LISTS"
           git grep -l -F "Include=\"$NUGET_ID\"" -- '*.csproj' '*Directory.Packages.props' >"$LISTS/nuget" || true
           : >"$LISTS/npm"
-          while IFS= read -r -d '' manifest; do
+          while [[ -n "$NPM_NAME" ]] && IFS= read -r -d '' manifest; do
             if jq -e --arg name "$NPM_NAME" '(.dependencies // {}) + (.devDependencies // {}) | has($name)' "$manifest" >/dev/null; then
               dirname "$manifest" >>"$LISTS/npm"
             fi
           done < <(git ls-files -z -- package.json '*/package.json')
 
           if [[ ! -s "$LISTS/nuget" && ! -s "$LISTS/npm" ]]; then
-            echo "::notice::This repo doesn't reference $NUGET_ID or $NPM_NAME, so there is nothing to bump."
+            echo "::notice::This repo doesn't reference $NUGET_ID${NPM_NAME:+ or $NPM_NAME}, so there is nothing to bump."
             exit 0
           fi
 
@@ -89,7 +110,7 @@ jobs:
           while IFS= read -r pinned; do
             [[ -n "$pinned" ]] || continue
             if [[ "$(printf '%s\n%s\n' "$pinned" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]]; then
-              echo "::notice::This repo already pins contracts $pinned, which is newer than $VERSION."
+              echo "::notice::This repo already pins $PACKAGE $pinned, which is newer than $VERSION."
               exit 0
             fi
           done <<<"$current"
@@ -101,7 +122,7 @@ jobs:
         if: steps.find.outputs.nuget == 'true'
         env:
           VERSION: ${{ inputs.version }}
-          LISTS: ${{ runner.temp }}/contracts
+          LISTS: ${{ runner.temp }}/references
         run: |
           pattern="Include=\"${NUGET_ID//./\\.}\""
           while IFS= read -r file; do
@@ -121,7 +142,7 @@ jobs:
         if: steps.find.outputs.npm == 'true'
         env:
           VERSION: ${{ inputs.version }}
-          LISTS: ${{ runner.temp }}/contracts
+          LISTS: ${{ runner.temp }}/references
           NODE_AUTH_TOKEN: ${{ github.token }}
           GITHUB_PACKAGES_TOKEN: ${{ github.token }}
         run: |

@@ -42,7 +42,7 @@ The workflows here are reusable (`on: workflow_call`), so the other repositories
 | `node-ci.yml` | Lint copies, `npm ci`, `biome ci` (lint and format check), `npm run build`, `tsc --noEmit` | `web` |
 | `proto-ci.yml` | Lint copies, `buf lint`, `buf format`, and on PRs `buf breaking` against the base commit: a break fails unless the PR title has `!`, and the check is skipped while the base has no `.proto` files. Then `buf generate`, and the same .NET and TypeScript checks as the two workflows above for the two packages. | `contracts` |
 | `proto-release.yml` | On a push to `main`: picks the version with `release-version.yml`, packs and publishes both packages to GitHub Packages, pushes the `vX.Y.Z` tag, and sends `contracts-published` to the consumers once the update bot App exists. Reruns are safe. | `contracts` |
-| `contracts-bump.yml` | Sets a new `contracts` version, runs the repo's CI on it, then pushes `build: bump contracts to X.Y.Z` to `main` with the update bot's token, or opens a PR from `deps/contracts-X.Y.Z` if the CI fails. Does nothing in a repo that doesn't reference `contracts`. See [Update bot](#update-bot). | `sandbox`, `api`, `web` |
+| `contracts-bump.yml` | Sets a new version of `contracts`, or of `SandboxClient` with `package: sandbox-client`, runs the repo's CI on it, then pushes `build: bump contracts to X.Y.Z` to `main` with the update bot's token, or opens a PR from `deps/contracts-X.Y.Z` if the CI fails. Does nothing in a repo that doesn't reference the package. See [Update bot](#update-bot). | `sandbox`, `api`, `web` |
 | `lint-sync.yml` | Runs `lint/sync.sh` at the `platform` commit sent after a change to `lint/`, with the flags in the repo's `.lint-sync`, runs the repo's CI, then pushes `chore: sync lint configs` to `main`, or opens a PR from `chore/lint-sync-<short sha>` if the CI fails. It pushes nothing when no copy changed. | `contracts`, `sandbox`, `api`, `web` |
 | `update-push.yml` | The shared last step of the two above: runs the repo's reusable CI on the update commit, then fast-forwards `main` to it, or opens the PR. | `contracts-bump.yml`, `lint-sync.yml` |
 | `lint-updated.yml` | Runs on pushes to `platform`'s `main` that change `lint/`, never on PRs, and sends `lint-updated` with the commit to `contracts`, `sandbox`, `api` and `web`. Skipped while `UPDATE_BOT_APP_ID` isn't set, like the notification in `proto-release.yml`. | `platform` |
@@ -203,17 +203,18 @@ Projects fresh from `dotnet new` don't pass as generated. Run `dotnet format` on
 
 ## Update bot
 
-The update bot keeps `sandbox`, `api` and `web` on the latest `contracts` release, and `contracts`, `sandbox`, `api` and `web` on the latest lint configs, without anyone opening a PR.
+The update bot keeps `sandbox`, `api` and `web` on the latest `contracts` release, `api` on the latest `SandboxClient`, and `contracts`, `sandbox`, `api` and `web` on the latest lint configs, without anyone opening a PR.
 
 | Event | Sent by | Payload | Runs in each repo |
 |---|---|---|---|
 | `contracts-published` | `contracts`, through `proto-release.yml`, after it publishes a release | `{"version": "X.Y.Z"}` | `contracts-bump.yml` |
+| `sandbox-published` | `sandbox`'s `release.yml`, after it publishes a release | `{"version": "X.Y.Z"}` | `contracts-bump.yml` with `package: sandbox-client`, in `api` only |
 | `lint-updated` | `platform`'s `lint-updated.yml`, on a push to `main` that changes `lint/` | `{"commit": "<40-character platform commit>"}` | `lint-sync.yml` |
 
 Both reusable workflows work the same way:
 
 1. Check out the repo's `main`, make the change, and stop if nothing changed.
-2. Commit the change through the GitHub API with the update bot's token (`.github/actions/update-branch/`), on top of `main`, to the update branch: `deps/contracts-X.Y.Z` or `chore/lint-sync-<short sha>`. GitHub signs commits the App makes through the API, so they show as verified like the rest of `main`.
+2. Commit the change through the GitHub API with the update bot's token (`.github/actions/update-branch/`), on top of `main`, to the update branch: `deps/contracts-X.Y.Z`, `deps/sandbox-client-X.Y.Z` or `chore/lint-sync-<short sha>`. GitHub signs commits the App makes through the API, so they show as verified like the rest of `main`.
 3. `update-push.yml` runs the repo's reusable CI (`dotnet-ci`, `node-ci` or `proto-ci`) on that commit, the same checks a PR gets. Tests come with them once the CI runs tests.
 4. If the CI passes, it fast-forwards `main` to the commit and deletes the branch. The App is on the `main` ruleset's bypass list, so this needs no PR. The push to `main` triggers the repo's `push` workflows like any merge.
 5. If the CI fails, or `main` moved meanwhile, it opens a PR from the update branch instead, assigned to the users who own `*` in the repo's `.github/CODEOWNERS`. If that PR is already open, the branch just gets the new commit.
@@ -272,19 +273,20 @@ jobs:
       app-private-key: ${{ secrets.UPDATE_BOT_PRIVATE_KEY }}
 ```
 
-`ci` is the reusable CI the repo's `ci.yml` calls: `dotnet-ci` in `sandbox` and `api`, `node-ci` in `web`, `proto-ci` in `contracts`. `contracts` has only the `lint-sync` caller. Both callers grant `packages: read`, `contracts` included, because `update-push.yml`'s .NET and Node jobs ask for it. The `concurrency` group runs one update of each kind at a time, so two pushes to `main` don't race. An event older than the repo's state does nothing: `lint-sync` skips a commit that the repo's `.lint-sync` already has in its history, and `contracts-bump` never moves a repo to an older version.
+`ci` is the reusable CI the repo's `ci.yml` calls: `dotnet-ci` in `sandbox` and `api`, `node-ci` in `web`, `proto-ci` in `contracts`. `contracts` has only the `lint-sync` caller. `api` also has `sandbox-client-bump.yml`, the first caller with `sandbox-published`, its own `concurrency` group and `package: sandbox-client`. All callers grant `packages: read`, `contracts` included, because `update-push.yml`'s .NET and Node jobs ask for it. The `concurrency` group runs one update of each kind at a time, so two pushes to `main` don't race. An event older than the repo's state does nothing: `lint-sync` skips a commit that the repo's `.lint-sync` already has in its history, and `contracts-bump` never moves a repo to an older version.
 
 ### How the bump finds the version
 
-`contracts-bump.yml` looks only for the two package names and changes nothing else:
+`contracts-bump.yml` looks only for the names of the package it was asked to move and changes nothing else:
 
 | Package | Where it looks | How it sets the version |
 |---|---|---|
 | `KubernetesLearning.Contracts` (NuGet) | Every tracked `*.csproj` and `Directory.Packages.props` with `Include="KubernetesLearning.Contracts"` | Rewrites the `Version="…"` on that line |
+| `KubernetesLearning.SandboxClient` (NuGet) | The same, with its own name | The same |
 | `@kubernetes-learning-platform/contracts` (npm) | Every tracked `package.json` that lists it in `dependencies` or `devDependencies` | `npm install --save-exact --ignore-scripts` in that folder, so `package-lock.json` changes with it |
 
 - **Pin one exact version.** In a .NET repo, prefer Central Package Management: the version once in `Directory.Packages.props`, as `<PackageVersion Include="KubernetesLearning.Contracts" Version="0.1.0" />`, and a `PackageReference` without a version in each project. A `Version` on a `PackageReference` in a project file works too. Keep the element on one line. In `package.json`, pin it without `^` or `~`.
-- **No reference, no bump.** A repo that references neither package gets a notice and no commit.
+- **No reference, no bump.** A repo that doesn't reference the package gets a notice and no commit.
 - **GitHub Packages auth.** GitHub Packages needs a token even to read a public package. The npm install uses the caller's `GITHUB_TOKEN`, so the caller grants `packages: read`. The bump sets both `NODE_AUTH_TOKEN` and `GITHUB_PACKAGES_TOKEN`, so it works with or without the repo's own `.npmrc`. The NuGet change is a text edit; the restore that checks it is `dotnet-ci`'s, with the same token.
 
 ### The App
