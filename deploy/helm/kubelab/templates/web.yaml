@@ -1,0 +1,73 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  labels:
+    {{- include "kubelab.labels" (dict "root" . "name" "web") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "kubelab.selector" "web" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "kubelab.selector" "web" | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "kubelab.podSecurity" 1000 | nindent 8 }}
+      containers:
+        - name: web
+          image: {{ include "kubelab.image" (dict "root" . "name" "web" "tag" .Values.web.tag) }}
+          securityContext:
+            {{- include "kubelab.containerSecurity" true | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 3000
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /login
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  labels:
+    {{- include "kubelab.labels" (dict "root" . "name" "web") | nindent 4 }}
+spec:
+  selector:
+    {{- include "kubelab.selector" "web" | nindent 4 }}
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http

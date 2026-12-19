@@ -348,7 +348,7 @@ One course-provided VM (16 vCPU, 32 GB RAM, full root access) runs everything ([
 
 | On the VM | Runs |
 |---|---|
-| **The stack** | `web`, `api`, Postgres and RabbitMQ from one Helm chart on single-node k3s, behind k3s's Traefik ([ADR 0005](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0005-stack-on-k3s-with-helm.md)). The chart is planned (platform#58). |
+| **The stack** | `web`, `api`, Postgres and RabbitMQ from one Helm chart on single-node k3s, behind k3s's Traefik ([ADR 0005](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0005-stack-on-k3s-with-helm.md)). The chart is in [`deploy/helm/kubelab/`](#the-chart). |
 | **`envmgr`** | A systemd service on the host, because it needs `/dev/kvm` and libvirt |
 | **The sandboxes** | QEMU/libvirt VMs on an isolated network if the VM supports nested virtualization, otherwise Sysbox node and workstation containers (OPEN, platform#6). The nodes are Sysbox machines either way ([ADR 0004](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0004-node-machines-in-the-sandbox.md)). |
 | **The self-hosted runner** | Deploys and the sandbox template build. Its own user and label, registered only to private repos. |
@@ -409,6 +409,38 @@ Set up and checked by Filip on 2026-11-20, with the KMS key decided on 2026-12-0
 - **Encryption:** parameters use the AWS-managed `aws/ssm` key, which is free and already exists in `eu-north-1` (DECIDED 2026-12-09). A customer-managed key would cost $1 a month and only add a key policy on top of IAM.
 - **Budget:** "Monthly Budget", $20 a month, emails at 85 % and 100 % of actual spend and at 100 % of forecast. It filters out Credit and Refund records, so it counts usage before credits and warns even while the credits cover it.
 
+## The chart
+
+`deploy/helm/kubelab/` runs `web`, `api`, Postgres and RabbitMQ on `hetzner`'s k3s, as one release called `kubelab` in the namespace `kubelab`. The reasons behind it are in [plans/helm-chart.md](https://github.com/kubernetes-learning-platform/docs/blob/main/plans/helm-chart.md), and `infra` deploys it (infra#15).
+
+```bash
+helm upgrade --install kubelab deploy/helm/kubelab --namespace kubelab --values <infra's file> \
+  --set-string api.tag=<commit SHA> --set-string web.tag=<commit SHA> --rollback-on-failure --timeout 3m
+```
+
+| Value | What it is |
+|---|---|
+| `host` | The site's name. Required. |
+| `api.tag`, `web.tag` | The commit SHAs to run. Required, and never `latest`. |
+| `rabbitmq.hostIP` | The host's Tailscale address, where 5672 opens for `envmgr`. Required, because without it the port would open on every address. |
+| `api.env` | `api`'s settings that aren't secret, such as `Auth__Methods` and `Sandbox__Mode` |
+| `secretsHash` | Change it when a Secret changes, and `api` and RabbitMQ restart |
+| `tls.issuer` | The `ClusterIssuer` for the certificate. Empty turns the certificate off, for a cluster without cert-manager. |
+
+**Three Secrets must exist first,** in the same namespace:
+
+| Secret | Keys |
+|---|---|
+| `kubelab-api` | `ConnectionStrings__Db` (`Host=postgres;Database=kubelab;Username=kubelab;Password=…`), `RabbitMq__Url` (`amqp://api:…@rabbitmq:5672`), `Auth__AllowedEmails`, and the `Auth__GitHub__*` and `Auth__Google__*` values |
+| `kubelab-postgres` | `POSTGRES_PASSWORD`, which counts only while the volume is empty |
+| `kubelab-rabbitmq` | `definitions.json`, with the users `api` and `envmgr` |
+
+- **`api` starts in three steps:** wait for Postgres, run the image with `migrate`, then serve. A failed migration fails the deploy, and Helm puts the previous version back. It doesn't undo a migration that succeeded, so a migration only removes something once no running version uses it.
+- **A deploy of `api` takes it offline for about 10 seconds,** because two can't run at once, and requests can fail for a few seconds after Helm is done. `web` has no gap.
+- **The data stays** after `helm uninstall`, in the volumes `data-postgres-0` and `data-rabbitmq-0`. Deleting the namespace deletes it.
+
+**Tried on 2026-12-19** on OrbStack's Kubernetes, with a stand-in for `api`'s `migrate`: a first install in 16 seconds; upgrades that keep the data; a broken version and a failing migration, each rolled back with the app working again; a changed RabbitMQ password; Postgres restarting under a running `api`; and `web` kept out of Postgres. `hetzner` accepted the rendered chart in a dry run.
+
 ## dev/
 
 `docker-compose.dev.yml` runs Postgres 18 and RabbitMQ 4, each with a named volume, and Caddy, so the stack runs on any laptop, Windows or Mac, without KVM (platform#5). `api` and `next dev` run on the host as usual, and Caddy puts them behind one origin, with the same routes as production. `api` uses the **fake** sandbox, which needs no broker; RabbitMQ is there for building and checking `Sandbox__Mode=Real` (platform#56). No sandbox runs locally: real sandboxes run on the staging sandbox host ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)).
@@ -447,6 +479,7 @@ platform/
 ├── .github/actions/       # update-branch, the update bot's commit step
 ├── lint/                  # .editorconfig, Directory.Build.props, biome.json, sync.sh
 ├── scripts/               # labels.json and sync-labels.sh, the labels of every repo
+├── deploy/helm/kubelab/   # the stack's Helm chart
 └── dev/                   # local dev Compose
 ```
 
