@@ -30,7 +30,7 @@ Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-pl
 3. Deploys run from the private `infra` repo, which also sets up every machine with Ansible ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)). Every release goes to staging on its own, and a chosen version goes to the course VM by hand.
 4. The VM is reached only over Tailscale. No port is open to the internet.
 
-Currently implemented: `pr-title.yml`, `copilot-review.yml`, `pr-assign.yml`, `dotnet-ci.yml`, `node-ci.yml`, `proto-ci.yml`, `proto-release.yml`, `release-version.yml`, `sandbox-release.yml`, `platform-check.yml`, the update bot (`contracts-bump.yml`, `lint-sync.yml`, `update-push.yml`, `lint-updated.yml` and `.github/actions/update-branch/`) and `lint/`. The remaining sections describe the planned layout.
+Currently implemented: `pr-title.yml`, `copilot-review.yml`, `pr-assign.yml`, `dotnet-ci.yml`, `node-ci.yml`, `proto-ci.yml`, `proto-release.yml`, `release-version.yml`, `sandbox-release.yml`, `container-publish.yml`, `platform-check.yml`, the update bot (`contracts-bump.yml`, `lint-sync.yml`, `update-push.yml`, `lint-updated.yml` and `.github/actions/update-branch/`), `lint/` and the dev Compose in `dev/`. The remaining sections describe the planned layout.
 
 ## Reusable workflows
 
@@ -101,7 +101,7 @@ The job names are fixed, so the check names don't change. Once a repository's `c
 - **Labels:** `org.opencontainers.image.source`, `revision` and, with a version, `version`. The source label links the package to the calling repo, so the package inherits that repo's access permissions, though not its visibility.
 - **Build secret:** the caller's `GITHUB_TOKEN` is passed as the `github-packages-token` build secret, which the `api` and `web` Dockerfiles use to restore the `contracts` packages; it never ends up in an image layer.
 - **Version:** with `version` set, the build gets it as the `VERSION` build argument. A Dockerfile that builds a versioned program declares `ARG VERSION` with a default for local builds; the others ignore it.
-- **Visibility:** GHCR creates a new package private, and there is no API to change that. To make one public, change it once in the package's settings (Danger Zone, Change visibility) after its first publish; the organization must allow public packages. The sandbox's node and workstation images are public (Filip, 2026-12-17), so the staging sandbox host pulls them with no login.
+- **Visibility:** GHCR creates a new package private, and there is no API to change that. To make one public, change it once in the package's settings (Danger Zone, Change visibility) after its first publish; the organization must allow public packages. All four images (`sandbox-node`, `sandbox-workstation`, `api` and `web`) are public (Filip, 2026-12-18), so the hosts pull them with no login, and nothing secret may go into them.
 
 A caller grants `contents: read` and `packages: write`. A repo that publishes on every push to `main`:
 
@@ -346,14 +346,14 @@ One course-provided VM (16 vCPU, 32 GB RAM, full root access) runs everything ([
 
 | On the VM | Runs |
 |---|---|
-| **The stack** | Caddy, `web`, `api`, Postgres, RabbitMQ. The deploy format, Docker Compose or a Helm chart on single-node k3s, is OPEN. |
+| **The stack** | `web`, `api`, Postgres and RabbitMQ from one Helm chart on single-node k3s, behind k3s's Traefik ([ADR 0005](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0005-stack-on-k3s-with-helm.md)). The chart is planned (platform#58). |
 | **`envmgr`** | A systemd service on the host, because it needs `/dev/kvm` and libvirt |
 | **The sandboxes** | QEMU/libvirt VMs on an isolated network if the VM supports nested virtualization, otherwise Sysbox node and workstation containers (OPEN, platform#6). The nodes are Sysbox machines either way ([ADR 0004](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0004-node-machines-in-the-sandbox.md)). |
 | **The self-hosted runner** | Deploys and the sandbox template build. Its own user and label, registered only to private repos. |
 | **Observability** (testing) | Prometheus, Grafana, Loki and a log collector, with no published port |
 
 - **Access:** the VM is in the team's Tailscale tailnet. A tailnet ACL allows only SSH and the app's HTTPS port. Teammates and graders join the tailnet.
-- **HTTPS:** Caddy, built with the Cloudflare DNS module, listens only on the VM's Tailscale address. A DNS-only record on our Cloudflare domain points there, and the certificate comes from the DNS-01 challenge.
+- **HTTPS:** Traefik listens only on the VM's Tailscale address. A DNS-only record on our Cloudflare domain points there, and cert-manager gets the certificate through the DNS-01 challenge.
 - **Machine setup:** the VM isn't ours to create, so instead of OpenTofu, one Ansible playbook in the private `infra` repo sets up every machine ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)).
 
 The sandbox template is built by Packer from `sandbox/images/base/` (through `sandbox-template.yml`), not from here. **Sandboxes are not IaC:** `envmgr` creates and deletes them with its own reconcile loop, because a state file per session and a plan/apply cycle on every create would be slow and go stale whenever a VM is deleted outside the tool.
@@ -377,7 +377,6 @@ CI-only secrets stay in GitHub. Every secret a VM needs lives in AWS Systems Man
 | Backup upload key: an IAM user that can only `PutObject` under the backup prefix | the nightly `pg_dump` (platform#29) | Parameter Store |
 | LLM API key | `api` (Milestone 4) | Parameter Store |
 | Grafana admin password | Grafana | Parameter Store |
-| GHCR pull token, if the images stay private | the VM pulling images | Parameter Store |
 | AWS credentials | Filip's Mac | the macOS Keychain, through `aws-vault`. CI uses GitHub OIDC and stores no AWS keys. |
 
 - Everything lives in `eu-north-1`, the only region the account allows.
