@@ -1,0 +1,22 @@
+host: ""
+registry: ghcr.io/kubernetes-learning-platform
+secretsHash: ""
+
+tls:
+  issuer: letsencrypt
+
+api:
+  tag: ""
+  env: {}
+
+web:
+  tag: ""
+
+postgres:
+  image: postgres:18.7
+  storage: 5Gi
+
+rabbitmq:
+  image: rabbitmq:4.4.2
+  hostIP: ""
+  storage: 1Gi

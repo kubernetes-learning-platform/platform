@@ -39,3 +39,26 @@ jobs:
 
       - name: Check the root .editorconfig against lint/
         run: lint/sync.sh --check .
+
+      - name: Install Helm
+        env:
+          VERSION: 4.3.3
+          SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+        run: |
+          archive="$RUNNER_TEMP/helm.tar.gz"
+          curl -fsSL -o "$archive" "https://get.helm.sh/helm-v${VERSION}-linux-amd64.tar.gz"
+          echo "$SHA256  $archive" | sha256sum --check --quiet
+          tar -xzf "$archive" -C "$RUNNER_TEMP" --strip-components=1 linux-amd64/helm
+          "$RUNNER_TEMP/helm" version --short
+
+      - name: Check the chart
+        run: |
+          chart=deploy/helm/kubelab
+          "$RUNNER_TEMP/helm" lint "$chart" --strict --values "$chart/ci/values.yaml"
+          "$RUNNER_TEMP/helm" template kubelab "$chart" --values "$chart/ci/values.yaml" >/dev/null
+          for value in host api.tag web.tag rabbitmq.hostIP; do
+            if "$RUNNER_TEMP/helm" template kubelab "$chart" --values "$chart/ci/values.yaml" --set "$value=" >/dev/null 2>&1; then
+              echo "::error::The chart rendered without $value."
+              exit 1
+            fi
+          done

@@ -1,0 +1,105 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq
+  labels:
+    {{- include "kubelab.labels" (dict "root" . "name" "rabbitmq") | nindent 4 }}
+data:
+  20-kubelab.conf: |
+    definitions.import_backend = local_filesystem
+    definitions.local.path = /etc/kubelab/definitions.json
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  labels:
+    {{- include "kubelab.labels" (dict "root" . "name" "rabbitmq") | nindent 4 }}
+spec:
+  serviceName: rabbitmq
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "kubelab.selector" "rabbitmq" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "kubelab.selector" "rabbitmq" | nindent 8 }}
+      annotations:
+        kubelab/secrets: {{ .Values.secretsHash | quote }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "kubelab.podSecurity" 999 | nindent 8 }}
+      containers:
+        - name: rabbitmq
+          image: {{ .Values.rabbitmq.image }}
+          securityContext:
+            {{- include "kubelab.containerSecurity" false | nindent 12 }}
+          ports:
+            - name: amqp
+              containerPort: 5672
+              hostPort: 5672
+              hostIP: {{ required "rabbitmq.hostIP is missing. Pass the host's Tailscale address, or 5672 would open on every address." .Values.rabbitmq.hostIP }}
+          startupProbe:
+            exec:
+              command: &ready [rabbitmq-diagnostics, -q, check_port_connectivity]
+            periodSeconds: 5
+            timeoutSeconds: 15
+            failureThreshold: 30
+          readinessProbe:
+            exec:
+              command: *ready
+            periodSeconds: 30
+            timeoutSeconds: 15
+          livenessProbe:
+            exec:
+              command: [rabbitmq-diagnostics, -q, ping]
+            periodSeconds: 60
+            timeoutSeconds: 15
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/rabbitmq
+            - name: config
+              mountPath: /etc/rabbitmq/conf.d/20-kubelab.conf
+              subPath: 20-kubelab.conf
+            - name: definitions
+              mountPath: /etc/kubelab
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: rabbitmq
+        - name: definitions
+          secret:
+            secretName: kubelab-rabbitmq
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ .Values.rabbitmq.storage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  labels:
+    {{- include "kubelab.labels" (dict "root" . "name" "rabbitmq") | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "kubelab.selector" "rabbitmq" | nindent 4 }}
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: amqp

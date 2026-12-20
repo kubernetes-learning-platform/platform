@@ -1,0 +1,14 @@
+host: kubelab.example.com
+secretsHash: example
+
+api:
+  tag: "0000000000000000000000000000000000000000"
+  env:
+    Auth__Methods: github,google
+    Sandbox__Mode: Fake
+
+web:
+  tag: "0000000000000000000000000000000000000000"
+
+rabbitmq:
+  hostIP: 127.0.0.1

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: kubelab
+description: The kubernetes-learning-platform stack on k3s, web, api, Postgres and RabbitMQ.
+type: application
+version: 0.1.0

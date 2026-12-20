@@ -1,0 +1,44 @@
+{{- $host := required "host is missing. Pass the site's name, such as kubelab.example.com." .Values.host -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: kubelab
+  labels:
+    {{- include "kubelab.labels" (dict "root" . "name" "kubelab") | nindent 4 }}
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+spec:
+  ingressClassName: traefik
+  {{- if .Values.tls.issuer }}
+  tls:
+    - hosts: [{{ $host }}]
+      secretName: kubelab-tls
+  {{- end }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          {{- range $path, $service := dict "/api" "api" "/ws" "api" "/" "web" }}
+          - path: {{ $path }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $service }}
+                port:
+                  name: http
+          {{- end }}
+{{- if .Values.tls.issuer }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: kubelab
+  labels:
+    {{- include "kubelab.labels" (dict "root" . "name" "kubelab") | nindent 4 }}
+spec:
+  secretName: kubelab-tls
+  dnsNames: [{{ $host }}]
+  issuerRef:
+    kind: ClusterIssuer
+    name: {{ .Values.tls.issuer }}
+{{- end }}

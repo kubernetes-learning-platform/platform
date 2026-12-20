@@ -29,6 +29,7 @@ platform/
 ├── .github/actions/     # update-branch: action.yml, commit.sh
 ├── lint/                # .editorconfig, Directory.Build.props, biome.json, sync.sh
 ├── scripts/             # labels.json and sync-labels.sh: the labels of every repo, run by Filip
+├── deploy/helm/kubelab/ # the stack's Helm chart; ci/values.yaml is what CI renders it with
 └── dev/                 # docker-compose.dev.yml, Caddyfile.dev
 ```
 
@@ -40,6 +41,7 @@ There is no build. Before saying a change is done:
 
 - Run `actionlint` on changed workflows and `shellcheck` on changed scripts, when they are installed.
 - For a reusable workflow, check every repo that calls it at `@main` and say which ones the change affects.
+- For the chart, run `helm lint` and `helm template` with `deploy/helm/kubelab/ci/values.yaml`, as CI does, and try a change on a local cluster: a first install in an empty namespace, then an upgrade. A probe or init container that runs a tool from another image runs as the pod's user, which that image may not know; `pg_isready` then needs `-U`.
 - For `dev/`, bring the stack up with `docker compose -f dev/docker-compose.dev.yml up -d --wait` and check the routes on `localhost:8080`.
 
 ## Rules
@@ -51,7 +53,7 @@ There is no build. Before saying a change is done:
 - **Secrets.** Only `*.env.example` files are committed. Never real env files, tokens, Tailscale auth keys, the Cloudflare token or GitHub App keys.
 - **Scripts** start with `set -euo pipefail` and quote their variables.
 - **Container images (platform#19).** `container-publish.yml` builds on native x64 and arm64 runners, pushes each architecture by digest, then tags one multi-arch index with the commit SHA and `vX.Y.Z` with a version, never `latest`. The version also reaches the Dockerfile as the `VERSION` build argument. It fails when called from a pull request. A new GHCR package is private and its visibility can only be changed by hand in its settings; all four images (`sandbox-node`, `sandbox-workstation`, `api`, `web`) are public (Filip, 2026-12-18), so nothing secret may go into them. Keep `cache-mode` at `min` for an image with an SDK stage; `max` made the workstation build three times as long. The README's Container images section has the inputs and a sample caller.
-- **Deploy files.** Image tags are pinned, never `latest`. The stack is one Helm chart in `deploy/helm/kubelab/` (ADR 0005, planned in platform#58), with Ingress objects that route `/` to `web` and `/api` and `/ws` to `api`, the same routes as `dev/Caddyfile.dev`: change both together. Traefik listens only on the VM's Tailscale address. `envmgr` stays a systemd unit on the host.
+- **Deploy files.** Image tags are pinned, never `latest`. The stack is one Helm chart in `deploy/helm/kubelab/` (ADR 0005; the README's section The chart has its values and Secrets), with one Ingress that routes `/` to `web` and `/api` and `/ws` to `api`, the same routes as `dev/Caddyfile.dev`: change both together. Traefik listens only on the VM's Tailscale address. `envmgr` stays a systemd unit on the host.
 - **Dev Compose.** `dev/` publishes its ports on `127.0.0.1` only and uses the same Caddy routes as production. Its Postgres and RabbitMQ credentials are local-only defaults, written in the README; no real secret goes there. RabbitMQ's fixed `hostname` is part of where it stores its data, so changing it loses the queues. Its health check runs as `rabbitmq` through `gosu`: run as root during a slow first start, it creates the Erlang cookie before RabbitMQ does, and RabbitMQ then can't read it and exits.
 - **Network isolation.** Sandboxes reach only `envmgr`'s harness endpoint (`10.67.0.1:7071`). `envmgr`'s gRPC port accepts only the stack. Sandboxes can't reach RabbitMQ. The tailnet ACL allows only SSH and the app's HTTPS port. Never widen any of these without the user's say-so.
 - **Machine setup lives in `infra`.** Every machine is set up by the Ansible playbook in the private `infra` repo ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)). Sandboxes are created by `envmgr`, not here.

@@ -1,0 +1,100 @@
+{{- $image := include "kubelab.image" (dict "root" . "name" "api" "tag" .Values.api.tag) -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels:
+    {{- include "kubelab.labels" (dict "root" . "name" "api") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "kubelab.selector" "api" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "kubelab.selector" "api" | nindent 8 }}
+      annotations:
+        kubelab/secrets: {{ .Values.secretsHash | quote }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "kubelab.podSecurity" 1654 | nindent 8 }}
+      initContainers:
+        - name: wait-for-postgres
+          image: {{ .Values.postgres.image }}
+          command: [sh, -c, "until pg_isready -h postgres -U kubelab; do sleep 1; done"]
+          securityContext:
+            {{- include "kubelab.containerSecurity" true | nindent 12 }}
+          resources:
+            limits:
+              memory: 64Mi
+        - name: migrate
+          image: {{ $image }}
+          args: [migrate]
+          {{- include "kubelab.apiSettings" . | nindent 10 }}
+      containers:
+        - name: api
+          image: {{ $image }}
+          {{- include "kubelab.apiSettings" . | nindent 10 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 15
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  labels:
+    {{- include "kubelab.labels" (dict "root" . "name" "api") | nindent 4 }}
+spec:
+  selector:
+    {{- include "kubelab.selector" "api" | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+{{- define "kubelab.apiSettings" -}}
+envFrom:
+  - secretRef:
+      name: kubelab-api
+env:
+  - name: Proxy__TrustedNetworks
+    value: 10.42.0.1/32
+  {{- range $name, $value := .Values.api.env }}
+  - name: {{ $name }}
+    value: {{ $value | quote }}
+  {{- end }}
+securityContext:
+  {{- include "kubelab.containerSecurity" true | nindent 2 }}
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+volumeMounts:
+  - name: tmp
+    mountPath: /tmp
+{{- end -}}
