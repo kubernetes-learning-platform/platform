@@ -438,7 +438,7 @@ helm upgrade --install kubelab deploy/helm/kubelab --namespace kubelab --values 
 
 - **On an upgrade, the new `api` image runs with `migrate` first,** in a Job, while the old `api` still serves. If that fails, the upgrade stops and nothing restarts.
 - **`api` starts in three steps:** wait for Postgres, run the image with `migrate`, then serve. On a first install that's where the migrations run. A failed migration fails the deploy, and Helm puts the previous version back. It doesn't undo a migration that succeeded, so a migration only removes something once no running version uses it.
-- **A deploy of `api` takes it offline for about 10 seconds,** because two can't run at once, and requests can fail for a few seconds after Helm is done. `web` has no gap.
+- **A deploy of `api` takes it offline for about 10 seconds,** because two can't run at once, and requests can fail for a few seconds after Helm is done. `web` has no gap: the old one keeps answering for 5 seconds after the new one is ready, until Traefik has switched.
 - **The data stays** after `helm uninstall`, in the volumes `data-postgres-0` and `data-rabbitmq-0`. Deleting the namespace deletes it.
 
 **Tried on 2026-12-19** on OrbStack's Kubernetes, with a stand-in for `api`'s `migrate`: a first install in 16 seconds; upgrades that keep the data; a broken version and a failing migration, each rolled back with the app working again; a changed RabbitMQ password; Postgres restarting under a running `api`; and `web` kept out of Postgres. `hetzner` accepted the rendered chart in a dry run.

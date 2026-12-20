@@ -30,6 +30,10 @@ spec:
           ports:
             - name: http
               containerPort: 3000
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           startupProbe:
             tcpSocket:
               port: http
@@ -54,8 +58,12 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: route-cache
+              mountPath: /app/.next/server/route-cache
       volumes:
         - name: tmp
+          emptyDir: {}
+        - name: route-cache
           emptyDir: {}
 ---
 apiVersion: v1
