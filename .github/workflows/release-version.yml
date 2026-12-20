@@ -1,4 +1,4 @@
-name: release-version
+name: Pick release version
 
 # Picks the release version from the subject of the pushed commit, for proto-release and sandbox-release.
 on:

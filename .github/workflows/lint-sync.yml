@@ -1,4 +1,4 @@
-name: lint-sync
+name: Sync lint configs
 
 # Syncs a repo's lint copies to a platform commit, then pushes them to main or opens a PR through update-push.yml.
 on:
@@ -9,7 +9,7 @@ on:
         type: string
         required: true
       ci:
-        description: The reusable CI that checks the sync, as in the repo's ci.yml. dotnet-ci, node-ci or proto-ci.
+        description: The shared check that checks the sync, as in the repo's ci.yml. dotnet-ci, node-ci or proto-ci.
         type: string
         required: true
     secrets:
@@ -107,6 +107,7 @@ jobs:
           message: ${{ env.TITLE }}
 
   push:
+    name: Check and push
     needs: sync
     if: needs.sync.outputs.sha != ''
     permissions:

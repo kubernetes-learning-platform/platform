@@ -1,0 +1,46 @@
+name: Request Copilot review
+description: >-
+  Requests one Copilot review per feat PR, skipping drafts, bots, forks, Markdown-only PRs and the skip-copilot label.
+
+runs:
+  using: composite
+  steps:
+    - name: Check changed files and earlier reviews
+      id: check
+      if: >-
+        (startsWith(github.event.pull_request.title, 'feat:') ||
+        startsWith(github.event.pull_request.title, 'feat!:') ||
+        startsWith(github.event.pull_request.title, 'feat(')) &&
+        !github.event.pull_request.draft &&
+        github.event.pull_request.user.type != 'Bot' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        !contains(github.event.pull_request.labels.*.name, 'skip-copilot')
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR: ${{ github.event.pull_request.number }}
+      shell: bash
+      run: |
+        code_files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate \
+          --jq '[.[] | select(.filename | endswith(".md") | not)] | length' | awk '{n += $1} END {print n + 0}')
+        reviews=$(gh api "repos/$REPO/pulls/$PR/reviews" --paginate \
+          --jq '[.[] | select(.user.type == "Bot" and ((.user.login // "") | startswith("copilot")))] | length' | awk '{n += $1} END {print n + 0}')
+        echo "Non-Markdown files changed: $code_files, earlier Copilot reviews: $reviews"
+
+        if [[ "$code_files" -gt 0 && "$reviews" -eq 0 ]]; then
+          echo "request=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "request=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Request review from Copilot
+      if: steps.check.outputs.request == 'true'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR: ${{ github.event.pull_request.number }}
+      shell: bash
+      run: |
+        gh api -X POST "repos/$REPO/pulls/$PR/requested_reviewers" \
+          -f 'reviewers[]=copilot-pull-request-reviewer[bot]' --silent
+        echo "Requested a review from Copilot"

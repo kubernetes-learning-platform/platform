@@ -1,4 +1,4 @@
-name: contracts-bump
+name: Bump a package
 
 # Moves a repo to a new version of contracts or SandboxClient, then pushes it to main or opens a PR through update-push.yml.
 on:
@@ -13,7 +13,7 @@ on:
         type: string
         default: contracts
       ci:
-        description: The reusable CI that checks the bump, as in the repo's ci.yml. dotnet-ci, node-ci or proto-ci.
+        description: The shared check that checks the bump, as in the repo's ci.yml. dotnet-ci, node-ci or proto-ci.
         type: string
         required: true
     secrets:
@@ -185,6 +185,7 @@ jobs:
           message: ${{ steps.inputs.outputs.title }}
 
   push:
+    name: Check and push
     needs: bump
     if: needs.bump.outputs.sha != ''
     permissions:

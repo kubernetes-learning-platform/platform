@@ -1,4 +1,4 @@
-name: update-branch
+name: Commit to an update branch
 description: >-
   Commits the checked-out repo's changes on top of its HEAD and points an update branch at
   the commit, through the GitHub API, so GitHub signs it as the App.

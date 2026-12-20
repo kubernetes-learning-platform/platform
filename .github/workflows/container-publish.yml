@@ -1,4 +1,4 @@
-name: container-publish
+name: Publish container image
 
 # Builds an image on native x64 and arm64 runners and pushes it to GHCR, tagged with the commit SHA and the version.
 on:

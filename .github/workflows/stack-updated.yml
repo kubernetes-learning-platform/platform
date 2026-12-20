@@ -1,4 +1,4 @@
-name: stack-updated
+name: Trigger stack deploy
 
 # Has infra deploy the stack, after a chart change here or when api or web publishes an image.
 on:
@@ -19,7 +19,7 @@ permissions: {}
 
 jobs:
   notify:
-    name: Tell infra
+    name: Start deploy
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

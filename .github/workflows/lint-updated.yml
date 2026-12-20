@@ -1,4 +1,4 @@
-name: lint-updated
+name: Trigger lint sync
 
 # Sends lint-updated to the repos with lint copies after a change to lint/ lands on main. Never runs on PRs.
 on:
@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   notify:
-    name: Send lint-updated
+    name: Start lint sync
     if: github.repository == 'kubernetes-learning-platform/platform' && vars.UPDATE_BOT_APP_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -1,6 +1,6 @@
 # platform
 
-> **Shared tooling for every repo:** reusable CI workflows, canonical lint configs, the team's conventions, and the files that set up and deploy the course VM.
+> **Shared tooling for every repo:** shared CI checks and workflows, canonical lint configs, the team's conventions, and the files that set up and deploy the course VM.
 
 Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-platform/docs), a live Kubernetes lab with an optional AI helper. The [docs repository](https://github.com/kubernetes-learning-platform/docs) describes the overall system.
 
@@ -25,43 +25,33 @@ Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-pl
 
 ### Delivery path
 
-1. A pull request in any repo runs a workflow from this one. The CI file that calls it is about ten lines.
+1. A pull request in any repo runs checks from this one. The repo's own `ci.yml` and `pr.yml` call them in a few lines each.
 2. A merge or a tag publishes what that repo produces: packages from `contracts`, binaries and the sandbox template from `sandbox`, container images from `api` and `web`.
 3. Deploys run from the private `infra` repo, which also sets up every machine with Ansible ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)). Every release goes to staging on its own, and a chosen version goes to the course VM by hand.
 4. The VM is reached only over Tailscale. No port is open to the internet.
 
-Built so far: `pr-title.yml`, `copilot-review.yml`, `pr-assign.yml`, `dotnet-ci.yml`, `node-ci.yml`, `proto-ci.yml`, `proto-release.yml`, `release-version.yml`, `sandbox-release.yml`, `container-publish.yml`, `stack-updated.yml`, `platform-check.yml`, the update bot (`contracts-bump.yml`, `lint-sync.yml`, `update-push.yml`, `lint-updated.yml` and `.github/actions/update-branch/`), `lint/` and the dev Compose in `dev/`. The remaining sections describe the planned layout.
+Built so far: the shared checks (`dotnet-ci`, `node-ci`, `proto-ci`, `pr-title`, `pr-assign`, `copilot-review`), this repo's own `ci.yml` and `pr.yml`, `proto-release.yml`, `release-version.yml`, `sandbox-release.yml`, `container-publish.yml`, `stack-updated.yml`, the update bot (`contracts-bump.yml`, `lint-sync.yml`, `update-push.yml`, `lint-updated.yml` and `.github/actions/update-branch/`), `lint/` and the dev Compose in `dev/`. The remaining sections describe the planned layout.
 
-## Reusable workflows
+## Shared checks
 
-The workflows here are reusable (`on: workflow_call`), so the other repositories call them instead of copying CI. `pr-title.yml`, `pr-assign.yml` and `copilot-review.yml` also run on this repo's own PRs, and `platform-check.yml` runs only here.
+Every repo's PR checks run from two files of its own: `ci.yml`, named "CI", and `pr.yml`, named "PR". Their jobs use the composite actions in `.github/actions/` at `@main`, so the steps live here once, and each job sets its own runner, timeout and permissions. A check's name is its job's name, so a PR shows `CI / .NET` or `PR / Title`.
 
-| Workflow | Does | Used by |
+| Action | Does | Used by |
 |---|---|---|
-| `dotnet-ci.yml` | Lint copies, `dotnet format --verify-no-changes`, Release build | `sandbox`, `api` |
-| `node-ci.yml` | Lint copies, `npm ci`, `biome ci` (lint and format check), `npm run build`, `tsc --noEmit`, and `npm test` when `package.json` has a `test` script | `web` |
-| `proto-ci.yml` | Lint copies, `buf lint`, `buf format`, and on PRs `buf breaking` against the base commit: a break fails unless the PR title has `!`, and the check is skipped while the base has no `.proto` files. Then `buf generate`, and the same .NET and TypeScript checks as the two workflows above for the two packages. | `contracts` |
-| `proto-release.yml` | On a push to `main`: picks the version with `release-version.yml`, packs and publishes both packages to GitHub Packages, pushes the `vX.Y.Z` tag, and sends `contracts-published` to the consumers once the update bot App exists. Reruns are safe. | `contracts` |
-| `contracts-bump.yml` | Sets a new version of `contracts`, or of `SandboxClient` with `package: sandbox-client`, runs the repo's CI on it, then pushes `build: bump contracts to X.Y.Z` to `main` with the update bot's token, or opens a PR from `deps/contracts-X.Y.Z` if the CI fails. Does nothing in a repo that doesn't reference the package. See [Update bot](#update-bot). | `sandbox`, `api`, `web` |
-| `lint-sync.yml` | Runs `lint/sync.sh` at the `platform` commit sent after a change to `lint/`, with the flags in the repo's `.lint-sync`, runs the repo's CI, then pushes `chore: sync lint configs` to `main`, or opens a PR from `chore/lint-sync-<short sha>` if the CI fails. It pushes nothing when no copy changed. | `contracts`, `sandbox`, `api`, `web` |
-| `update-push.yml` | The shared last step of the two above: runs the repo's reusable CI on the update commit, then fast-forwards `main` to it, or opens the PR. | `contracts-bump.yml`, `lint-sync.yml` |
-| `lint-updated.yml` | Runs on pushes to `platform`'s `main` that change `lint/`, never on PRs, and sends `lint-updated` with the commit to `contracts`, `sandbox`, `api` and `web`. Skipped while `UPDATE_BOT_APP_ID` isn't set, like the notification in `proto-release.yml`. | `platform` |
-| `container-publish.yml` | Builds an image with buildx on native x64 and arm64 runners, pushes each by digest, then joins them into one multi-arch image on GHCR, tagged with the commit SHA, and `vX.Y.Z` when given a version. Never `latest`, and never from a pull request. See [Container images](#container-images). | `sandbox` (node and workstation images, from sandbox#12 and #13), later `api`, `web` and scenario images |
-| `stack-updated.yml` | Sends `infra` a `stack-updated` dispatch, so it deploys the stack: with the image's name and commit when `api` or `web` calls it, and with nothing after a push to `platform`'s `main` that changes `deploy/helm/`. Callers pass `UPDATE_BOT_PRIVATE_KEY`. | `api`, `web`, `platform` |
-| `release-version.yml` | Picks the version to publish from the pushed commit's subject, or none. See [Releases](#releases). | `proto-release.yml`, `sandbox-release.yml` |
-| `sandbox-release.yml` | On a push to `main` that `release-version.yml` gives a version: builds the harness as Native AOT, and `envmgr` and `sbx` as self-contained single files, for linux-x64 and linux-arm64 on native runners, and next to them the `sandbox-node` and `sandbox-workstation` images through `container-publish.yml`. Once all of that is built, publishes `KubernetesLearning.SandboxClient` to GitHub Packages, pushes the `vX.Y.Z` tag, and creates a GitHub Release with the six binaries and `SHA256SUMS`. Reruns are safe. | `sandbox` |
-| `sandbox-template.yml` | Builds the qcow2 sandbox template with Packer, with the pinned harness and scenario images. Runs on a **self-hosted runner** with KVM. Public repos can't use those runners, so it is started from the private `infra` repo. | `infra` |
-| `platform-check.yml` | Runs on `platform`'s own PRs: actionlint, shellcheck on every `*.sh`, and `lint/sync.sh --check .`. Required in `platform`'s ruleset. | `platform` |
-| `pr-title.yml` | Fails a PR whose title isn't a Conventional Commit (max 72 characters except for Dependabot, no trailing period) | every repo |
-| `pr-assign.yml` | Assigns each PR to the person who opened it. Skips forks and bots. | every repo |
-| `copilot-review.yml` | Requests one Copilot review when a `feat` PR opens or is marked ready. Skips other types, drafts, bots, Markdown-only PRs and the `skip-copilot` label. | every repo |
+| `dotnet-ci` | Lint copies, `dotnet format --verify-no-changes`, Release build | `sandbox`, `api` |
+| `node-ci` | Lint copies, `npm ci`, `biome ci` (lint and format check), `npm run build`, `tsc --noEmit`, and `npm test` when `package.json` has a `test` script | `web` |
+| `proto-ci` | Lint copies, `buf lint`, `buf format`, and on PRs `buf breaking` against the base commit: a break fails unless the PR title has `!`, and the check is skipped while the base has no `.proto` files. Then `buf generate`, and the same .NET and TypeScript checks as the two actions above for the two packages. | `contracts` |
+| `pr-title` | Fails a PR whose title isn't a Conventional Commit (max 72 characters except for Dependabot, no trailing period) | every repo |
+| `pr-assign` | Assigns each PR to the person who opened it. Skips forks and bots. | every repo |
+| `copilot-review` | Requests one Copilot review when a `feat` PR opens or is marked ready. Skips other types, drafts, bots, forks, Markdown-only PRs and the `skip-copilot` label. | every repo but `infra` and `.github-private` |
+| `update-branch` | Commits the update bot's change through the GitHub API. See [Update bot](#update-bot). | `contracts-bump.yml`, `lint-sync.yml` |
 
-"Lint copies" means the workflow fetches `platform` at the commit in the repo's `.lint-sync` and runs `lint/sync.sh --check` with the repo's flags, so a hand edit fails. `node-ci.yml` runs a repo's tests. `dotnet-ci.yml` doesn't yet; its test step comes once the .NET repos have tests (platform#42).
+"Lint copies" means the action fetches `platform` at the commit in the repo's `.lint-sync` and runs `lint/sync.sh --check` with the repo's flags, so a hand edit fails. `node-ci` runs a repo's tests. `dotnet-ci` doesn't yet; its test step comes once the .NET repos have tests (platform#42).
 
 A repository's `ci.yml`:
 
 ```yaml
-name: ci
+name: CI
 
 on:
   pull_request:
@@ -69,28 +59,62 @@ on:
 permissions: {}
 
 jobs:
-  ci:
+  dotnet:
+    name: .NET
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: read
-    uses: kubernetes-learning-platform/platform/.github/workflows/dotnet-ci.yml@main
+    steps:
+      - name: Check the repo
+        uses: kubernetes-learning-platform/platform/.github/actions/dotnet-ci@main
 ```
 
-CI runs on pull requests only. Branches must be up to date with `main` before merging, so the PR checks already cover what lands there, and a second run on `main` would repeat them. `contracts` calls `proto-ci.yml` instead, with `types: [opened, edited, reopened, synchronize]` under `pull_request`, so adding `!` to a PR title re-runs the breaking check.
+CI runs on pull requests only. Branches must be up to date with `main` before merging, so the PR checks already cover what lands there, and a second run on `main` would repeat them. `contracts` uses `proto-ci` instead, with `types: [opened, edited, reopened, synchronize]` under `pull_request`, so adding `!` to a PR title re-runs the breaking check.
 
-| Workflow | Inputs (default) | Check name, with the `ci` job above |
-|---|---|---|
-| `dotnet-ci.yml` | `dotnet-version` (`10.0.x`) | `ci / .NET checks` |
-| `node-ci.yml` | `node-version` (`24`), `working-directory` (`.`) | `ci / Node checks` |
-| `proto-ci.yml` | `buf-version` (`1.75.0`), `dotnet-version`, `node-version`, `dotnet-project` (`dotnet/KubernetesLearning.Contracts`), `ts-directory` (`ts`) | `ci / Protobuf checks` |
+| Action | Inputs (default) | Job in `ci.yml` | Timeout | Permissions |
+|---|---|---|---|---|
+| `dotnet-ci` | `dotnet-version` (`10.0.x`) | `.NET` | 15 min | `contents: read`, `packages: read` |
+| `node-ci` | `node-version` (`24`), `working-directory` (`.`) | `Node` | 15 min | `contents: read`, `packages: read` |
+| `proto-ci` | `buf-version` (`1.75.0`), `dotnet-version`, `node-version`, `dotnet-project` (`dotnet/KubernetesLearning.Contracts`), `ts-directory` (`ts`) | `Protobuf` | 20 min | `contents: read` |
 
 All three also take `ref`, the commit to check. It is empty on PRs, which check the PR's commit; the update bot sets it to its update commit.
 
 A Node package needs a `package-lock.json`, a `build` script, and `@biomejs/biome` and `typescript` as dev dependencies.
 
-`dotnet-ci.yml` and `node-ci.yml` grant `packages: read` and pass the caller's `GITHUB_TOKEN` to `dotnet restore` or `npm ci` as `GITHUB_PACKAGES_TOKEN`, which the repo's `nuget.config` or `.npmrc` reads to install the `contracts` packages. Every job that calls them, directly or through the update bot, grants `packages: read` too; a called job can't get a permission its caller didn't grant, so the workflow wouldn't start.
+`dotnet-ci` and `node-ci` pass the job's `GITHUB_TOKEN` to `dotnet restore` or `npm ci` as `GITHUB_PACKAGES_TOKEN`, which the repo's `nuget.config` or `.npmrc` reads to install the `contracts` packages, so their jobs grant `packages: read`. So does every workflow that reaches them through the update bot: a called workflow can't get a permission its caller didn't grant, so it wouldn't start.
 
-The job names are fixed, so the check names don't change. Once a repository's `ci.yml` has run, add its check to that repository's `main` ruleset as required, next to the PR title check. Don't add it earlier: a required check that has never reported blocks every merge.
+A repository's `pr.yml` runs on `pull_request` with `types: [opened, edited, reopened, synchronize, ready_for_review]` and has three jobs, two minutes each:
+
+| Job | Runs on | Permissions | Action |
+|---|---|---|---|
+| `Title` | every event | none | `pr-title` |
+| `Assign author` | `opened`, `reopened` | `pull-requests: write` | `pr-assign` |
+| `Copilot review` | `opened`, `ready_for_review` | `pull-requests: write` | `copilot-review` |
+
+`platform`'s own `ci.yml` has one job, `Platform`: actionlint, shellcheck on every `*.sh`, `lint/sync.sh --check .` and the chart checks. Its `pr.yml` checks out `.github/actions` and uses the actions by path, so a PR here runs the actions it changes.
+
+**Names.** File names and job ids are kebab-case. Every `name:` that people read, of workflows, jobs and steps, is sentence case, with acronyms spelled as usual: CI, PR, .NET.
+
+**Required checks.** The rulesets require checks by job name: `Title` in every repo with a ruleset, plus `Platform`, `.NET`, `Node`, `Protobuf`, `Tests`, `Native AOT (linux-x64)` and `Native AOT (linux-arm64)` where those jobs exist. Renaming a job means changing its ruleset at the same time. Add a new job to the ruleset only once it has reported: a required check that has never reported blocks every merge.
+
+## Reusable workflows
+
+Everything that doesn't run on PRs stays a reusable workflow (`on: workflow_call`), called in a few lines.
+
+| Workflow | Does | Used by |
+|---|---|---|
+| `proto-release.yml` | On a push to `main`: picks the version with `release-version.yml`, packs and publishes both packages to GitHub Packages, pushes the `vX.Y.Z` tag, and sends `contracts-published` to the consumers once the update bot App exists. Reruns are safe. | `contracts` |
+| `contracts-bump.yml` | Sets a new version of `contracts`, or of `SandboxClient` with `package: sandbox-client`, runs the repo's shared check on it, then pushes `build: bump contracts to X.Y.Z` to `main` with the update bot's token, or opens a PR from `deps/contracts-X.Y.Z` if the check fails. Does nothing in a repo that doesn't reference the package. See [Update bot](#update-bot). | `sandbox`, `api`, `web` |
+| `lint-sync.yml` | Runs `lint/sync.sh` at the `platform` commit sent after a change to `lint/`, with the flags in the repo's `.lint-sync`, runs the repo's shared check, then pushes `chore: sync lint configs` to `main`, or opens a PR from `chore/lint-sync-<short sha>` if the check fails. It pushes nothing when no copy changed. | `contracts`, `sandbox`, `api`, `web` |
+| `update-push.yml` | The shared last step of the two above: runs the repo's shared check on the update commit, then fast-forwards `main` to it, or opens the PR. | `contracts-bump.yml`, `lint-sync.yml` |
+| `lint-updated.yml` | Runs on pushes to `platform`'s `main` that change `lint/`, never on PRs, and sends `lint-updated` with the commit to `contracts`, `sandbox`, `api` and `web`. Skipped while `UPDATE_BOT_APP_ID` isn't set, like the notification in `proto-release.yml`. | `platform` |
+| `container-publish.yml` | Builds an image with buildx on native x64 and arm64 runners, pushes each by digest, then joins them into one multi-arch image on GHCR, tagged with the commit SHA, and `vX.Y.Z` when given a version. Never `latest`, and never from a pull request. See [Container images](#container-images). | `sandbox` (node and workstation images, from sandbox#12 and #13), later `api`, `web` and scenario images |
+| `stack-updated.yml` | Sends `infra` a `stack-updated` dispatch, so it deploys the stack: with the image's name and commit when `api` or `web` calls it, and with nothing after a push to `platform`'s `main` that changes `deploy/helm/`. Callers pass `UPDATE_BOT_PRIVATE_KEY`. | `api`, `web`, `platform` |
+| `release-version.yml` | Picks the version to publish from the pushed commit's subject, or none. See [Releases](#releases). | `proto-release.yml`, `sandbox-release.yml` |
+| `sandbox-release.yml` | On a push to `main` that `release-version.yml` gives a version: builds the harness as Native AOT, and `envmgr` and `sbx` as self-contained single files, for linux-x64 and linux-arm64 on native runners, and next to them the `sandbox-node` and `sandbox-workstation` images through `container-publish.yml`. Once all of that is built, publishes `KubernetesLearning.SandboxClient` to GitHub Packages, pushes the `vX.Y.Z` tag, and creates a GitHub Release with the six binaries and `SHA256SUMS`. Reruns are safe. | `sandbox` |
+| `sandbox-template.yml` | Builds the qcow2 sandbox template with Packer, with the pinned harness and scenario images. Runs on a **self-hosted runner** with KVM. Public repos can't use those runners, so it is started from the private `infra` repo. | `infra` |
 
 ## Container images
 
@@ -190,9 +214,9 @@ lint/sync.sh --dotnet --node ../contracts
 
 `sync.sh` also writes `.lint-sync` in the repo: the `platform` commit the copies came from, and the flags. A later run without flags reuses them. The file is rewritten when a copy or the flags change, and also when the recorded commit isn't in the history of the `platform` checkout or holds other copies. That happens after syncing from a `platform` PR branch: the squash merge leaves the branch commit off `main`, and the next sync from `main` moves the pin onto it even though the copies are the same. Otherwise a `lint/` change that doesn't touch a repo's copies leaves its `.lint-sync` alone. `platform` itself has none. `sync.sh` refuses to run from uncommitted changes in `lint/`, because `.lint-sync` must name a commit that holds the copied files, and it won't write through a symlink.
 
-After a change to `lint/` merges, the [update bot](#update-bot) runs `lint-sync.yml` in each repo with lint copies. It syncs, runs the repo's CI, then pushes `chore: sync lint configs` to `main`, or opens a PR for the repo's owner if the CI fails. Only the first sync, while scaffolding a repo, is done by hand.
+After a change to `lint/` merges, the [update bot](#update-bot) runs `lint-sync.yml` in each repo with lint copies. It syncs, runs the repo's shared check, then pushes `chore: sync lint configs` to `main`, or opens a PR for the repo's owner if the check fails. Only the first sync, while scaffolding a repo, is done by hand.
 
-`--check` changes nothing: it prints a diff for each copy that differs and exits 1. The reusable CI checks out `platform` at the commit in `.lint-sync` and runs it, so a hand edit fails, but a newer change in `platform` doesn't block a repo while its sync is pending. Don't edit the copies in a repo. Settings for one repo go in its project files, in a nested `Directory.Build.props` that imports the root one, or in a nested `biome.json` with `"extends": "//"`.
+`--check` changes nothing: it prints a diff for each copy that differs and exits 1. The shared checks fetch `platform` at the commit in `.lint-sync` and run it, so a hand edit fails, but a newer change in `platform` doesn't block a repo while its sync is pending. Don't edit the copies in a repo. Settings for one repo go in its project files, in a nested `Directory.Build.props` that imports the root one, or in a nested `biome.json` with `"extends": "//"`.
 
 | Language | Checked with |
 |---|---|
@@ -216,16 +240,17 @@ Both reusable workflows work the same way:
 
 1. Check out the repo's `main`, make the change, and stop if nothing changed.
 2. Commit the change through the GitHub API with the update bot's token (`.github/actions/update-branch/`), on top of `main`, to the update branch: `deps/contracts-X.Y.Z`, `deps/sandbox-client-X.Y.Z` or `chore/lint-sync-<short sha>`. GitHub signs commits the App makes through the API, so they show as verified like the rest of `main`.
-3. `update-push.yml` runs the repo's reusable CI (`dotnet-ci`, `node-ci` or `proto-ci`) on that commit, the same checks a PR gets. In `web` that includes the tests, so an update that breaks one opens a PR instead of landing on `main`.
-4. If the CI passes, it fast-forwards `main` to the commit and deletes the branch. The App is on the `main` ruleset's bypass list, so this needs no PR. The push to `main` triggers the repo's `push` workflows like any merge.
-5. If the CI fails, or `main` moved meanwhile, it opens a PR from the update branch instead, assigned to the users who own `*` in the repo's `.github/CODEOWNERS`. If that PR is already open, the branch gets the new commit.
+3. `update-push.yml` runs the repo's shared check (`dotnet-ci`, `node-ci` or `proto-ci`) on that commit, the same check a PR gets. In `web` that includes the tests, so an update that breaks one opens a PR instead of landing on `main`.
+4. If the check passes, it fast-forwards `main` to the commit and deletes the branch. The App is on the `main` ruleset's bypass list, so this needs no PR. The push to `main` triggers the repo's `push` workflows like any merge.
+5. If the check fails, or `main` moved meanwhile, it opens a PR from the update branch instead, assigned to the users who own `*` in the repo's `.github/CODEOWNERS`. If that PR is already open, the branch gets the new commit.
 
-Only the checks in the reusable CI run. Extra jobs in a repo's own `ci.yml`, such as `sandbox`'s Native AOT publish, run only on PRs.
+Only the shared check runs. Other jobs in a repo's own `ci.yml`, such as `sandbox`'s Native AOT publish, run only on PRs.
 
 A repo calls both from small workflows that run on `repository_dispatch`. `sandbox`'s:
 
 ```yaml
-name: contracts-bump
+name: Bump contracts
+run-name: Bump contracts to ${{ github.event.client_payload.version }}
 
 on:
   repository_dispatch:
@@ -238,6 +263,7 @@ concurrency:
 
 jobs:
   bump:
+    name: Bump
     permissions:
       contents: read
       packages: read
@@ -250,7 +276,7 @@ jobs:
 ```
 
 ```yaml
-name: lint-sync
+name: Sync lint configs
 
 on:
   repository_dispatch:
@@ -263,6 +289,7 @@ concurrency:
 
 jobs:
   sync:
+    name: Sync
     permissions:
       contents: read
       packages: read
@@ -274,7 +301,7 @@ jobs:
       app-private-key: ${{ secrets.UPDATE_BOT_PRIVATE_KEY }}
 ```
 
-`ci` is the reusable CI the repo's `ci.yml` calls: `dotnet-ci` in `sandbox` and `api`, `node-ci` in `web`, `proto-ci` in `contracts`. `contracts` has only the `lint-sync` caller. `api` also has `sandbox-client-bump.yml`, the first caller with `sandbox-published`, its own `concurrency` group and `package: sandbox-client`. All callers grant `packages: read`, `contracts` included, because `update-push.yml`'s .NET and Node jobs ask for it. The `concurrency` group runs one update of each kind at a time, so two pushes to `main` don't race. An event older than the repo's state does nothing: `lint-sync` skips a commit that the repo's `.lint-sync` already has in its history, and `contracts-bump` never moves a repo to an older version.
+`ci` is the shared check the repo's `ci.yml` uses: `dotnet-ci` in `sandbox` and `api`, `node-ci` in `web`, `proto-ci` in `contracts`. `contracts` has only the `lint-sync` caller. `api` also has `sandbox-client-bump.yml`, the first caller with `sandbox-published`, its own `concurrency` group and `package: sandbox-client`. All callers grant `packages: read`, `contracts` included, because `update-push.yml`'s .NET and Node jobs ask for it. The `concurrency` group runs one update of each kind at a time, so two pushes to `main` don't race. An event older than the repo's state does nothing: `lint-sync` skips a commit that the repo's `.lint-sync` already has in its history, and `contracts-bump` never moves a repo to an older version.
 
 ### How the bump finds the version
 
@@ -312,26 +339,26 @@ Dependabot keeps the third-party dependencies current; the [update bot](#update-
 | `contracts` | GitHub Actions, NuGet (`dotnet/`), npm (`ts/`) |
 
 - **Weekly, one grouped PR per ecosystem,** labelled `ci` or `build`, so they don't flood the repos.
-- **Titles** are `ci: bump …` for actions and `build: bump …` for packages. They pass `pr-title.yml`, and neither type publishes a `contracts` or `sandbox` release.
+- **Titles** are `ci: bump …` for actions and `build: bump …` for packages. They pass the PR title check, and neither type publishes a `contracts` or `sandbox` release.
 - **Ignored:** `KubernetesLearning.*` and `@kubernetes-learning-platform/*`, which the update bot handles; `@biomejs/biome`, pinned to the version in `lint/biome.json`'s `$schema`; major versions of `Microsoft.*` and `Npgsql*`, which follow the .NET 10 SDK; and, in `web`, major versions of `@types/node`, which follow the Node version it runs.
-- **Pinned actions:** every third-party action is pinned to a full commit SHA with its version in a comment, such as `actions/checkout@3d3c42e… # v7.0.1`, so Dependabot updates both. `platform`'s own workflows are called at `@main` and left alone.
+- **Pinned actions:** every third-party action is pinned to a full commit SHA with its version in a comment, such as `actions/checkout@3d3c42e… # v7.0.1`, so Dependabot updates both. `platform`'s own workflows and actions are called at `@main` and left alone. In `platform`, Dependabot also reads the actions in `.github/actions/`.
 - **GitHub Packages:** Dependabot reads them through the same Manage Actions access grants as CI, so it needs no token of its own.
 
 ## Conventions
 
 - **Conventional Commits, strictly:** `feat: short description`. One line, no body, no co-author trailers.
-- **PR titles** use the same format, at most 72 characters, no trailing period. PRs are squash-merged and the squash commit is the PR title, so `main` reads as one clean line per change. The `pr-title` check fails any PR whose title breaks this.
-- **Copilot review:** `copilot-review` asks Copilot for one review when a `feat` PR (including `feat!`) opens or is marked ready. Other types get none; request one by hand on the PR if needed. It skips drafts, bots, Markdown-only PRs and PRs labelled `skip-copilot`. It needs Copilot on your own account, which is free through GitHub Student.
+- **PR titles** use the same format, at most 72 characters, no trailing period. PRs are squash-merged and the squash commit is the PR title, so `main` reads as one clean line per change. The PR's `Title` check fails any PR whose title breaks this.
+- **Copilot review:** the `copilot-review` action asks Copilot for one review when a `feat` PR (including `feat!`) opens or is marked ready. Other types get none; request one by hand on the PR if needed. It skips drafts, bots, Markdown-only PRs and PRs labelled `skip-copilot`. It needs Copilot on your own account, which is free through GitHub Student.
 - **Branches** are `type/anything`, e.g. `feat/warm-pool`, `fix/harness-reconnect`, `ci/pr-title-check`. Same types as commits, no issue number, not checked by CI. Short-lived, cut from `main`, deleted after merge.
 - **Branches for an issue:** every issue names its branch in a `Branch:` line. Create it with `gh issue develop 12 --name feat/warm-pool --checkout`, or with the issue's **Create a branch** button and that name instead of GitHub's suggestion (`12-add-warm-pool`). The branch and its PR stay linked to the issue.
-- **Reviews:** `main` is protected by a ruleset in every repo: no force-push or deletion, PRs only, squash merges, the `pr-title` check must pass on a branch that is up to date with `main`, and one approval from someone other than the author. `.github/CODEOWNERS` requests Filip's review on every PR, and `pr-assign` assigns the author. Repo admins can bypass the ruleset.
+- **Reviews:** `main` is protected by a ruleset in every repo: no force-push or deletion, PRs only, squash merges, the `Title` check must pass on a branch that is up to date with `main`, and one approval from someone other than the author. `.github/CODEOWNERS` requests Filip's review on every PR, and the `pr-assign` action assigns the author. Repo admins can bypass the ruleset.
 - **Where changes land:** in the code repos, every change goes through a PR, and its README and doc updates go in the same PR as the feature they describe. The `docs` repo is only documentation, so it commits straight to `main`.
 - Types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`, `style`.
 - **AI agents:** every repo has an `AGENTS.md` that explains the repo and these rules, and a `CLAUDE.md` symlinked to it. Agents ask before creating a branch or committing. The commit, branch and PR rules are identical in all six; change them everywhere at once.
 
 ## Labels
 
-Every repo has the same labels, defined in `scripts/labels.json`: one per Conventional Commit type the team uses (`feat`, `fix`, `docs`, `build`, `ci`, `chore`, `refactor`, `test`), `setup` for starting setup, and `skip-copilot`, which `copilot-review.yml` checks. GitHub's default labels are removed. Dependabot puts its own PRs under `build` or `ci`.
+Every repo has the same labels, defined in `scripts/labels.json`: one per Conventional Commit type the team uses (`feat`, `fix`, `docs`, `build`, `ci`, `chore`, `refactor`, `test`), `setup` for starting setup, and `skip-copilot`, which the `copilot-review` action checks. GitHub's default labels are removed. Dependabot puts its own PRs under `build` or `ci`.
 
 `scripts/sync-labels.sh` applies the file to every repo in the organization that has issues, or only to the repos named, and deletes labels that aren't in the file unless an issue or PR still uses them. It runs as Filip with `gh`, like the playbook, because labels need Issues access, which the update bot App doesn't have. Change `labels.json` in a PR, then run it:
 
@@ -477,8 +504,8 @@ These credentials are local-only defaults, not a secret: every port is published
 
 ```
 platform/
-├── .github/workflows/     # the reusable workflows above
-├── .github/actions/       # update-branch, the update bot's commit step
+├── .github/workflows/     # the reusable workflows above, and this repo's own ci.yml and pr.yml
+├── .github/actions/       # the shared checks, and update-branch, the update bot's commit step
 ├── lint/                  # .editorconfig, Directory.Build.props, biome.json, sync.sh
 ├── scripts/               # labels.json and sync-labels.sh, the labels of every repo
 ├── deploy/helm/kubelab/   # the stack's Helm chart
