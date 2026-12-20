@@ -1,11 +1,11 @@
-name: update-push
+name: Push update
 
-# Runs the repo's reusable CI on an update bot commit, then fast-forwards main to it, or opens a PR if that fails.
+# Runs the repo's shared check on an update bot commit, then fast-forwards main to it, or opens a PR if that fails.
 on:
   workflow_call:
     inputs:
       ci:
-        description: The reusable CI that checks the commit, as in the repo's ci.yml. dotnet-ci, node-ci or proto-ci.
+        description: The shared check that checks the commit, as in the repo's ci.yml. dotnet-ci, node-ci or proto-ci.
         type: string
         required: true
       branch:
@@ -33,30 +33,45 @@ permissions: {}
 
 jobs:
   dotnet:
+    name: .NET
     if: inputs.ci == 'dotnet-ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: read
-    uses: kubernetes-learning-platform/platform/.github/workflows/dotnet-ci.yml@main
-    with:
-      ref: ${{ inputs.sha }}
+    steps:
+      - name: Check the commit
+        uses: kubernetes-learning-platform/platform/.github/actions/dotnet-ci@main
+        with:
+          ref: ${{ inputs.sha }}
 
   node:
+    name: Node
     if: inputs.ci == 'node-ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: read
-    uses: kubernetes-learning-platform/platform/.github/workflows/node-ci.yml@main
-    with:
-      ref: ${{ inputs.sha }}
+    steps:
+      - name: Check the commit
+        uses: kubernetes-learning-platform/platform/.github/actions/node-ci@main
+        with:
+          ref: ${{ inputs.sha }}
 
   proto:
+    name: Protobuf
     if: inputs.ci == 'proto-ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
-    uses: kubernetes-learning-platform/platform/.github/workflows/proto-ci.yml@main
-    with:
-      ref: ${{ inputs.sha }}
+    steps:
+      - name: Check the commit
+        uses: kubernetes-learning-platform/platform/.github/actions/proto-ci@main
+        with:
+          ref: ${{ inputs.sha }}
 
   push:
     name: Push to main or open a PR

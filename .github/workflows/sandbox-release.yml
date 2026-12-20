@@ -1,4 +1,4 @@
-name: sandbox-release
+name: Release sandbox
 
 # Builds a sandbox release for a push to main, its binaries, SandboxClient and images side by side, and publishes it once all of them are built.
 on:

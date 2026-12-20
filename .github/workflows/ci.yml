@@ -1,4 +1,4 @@
-name: platform-check
+name: CI
 
 # Checks platform's own PRs: actionlint on the workflows, shellcheck on the scripts, and the root .editorconfig.
 on:
@@ -7,8 +7,8 @@ on:
 permissions: {}
 
 jobs:
-  check:
-    name: Platform checks
+  platform:
+    name: Platform
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
