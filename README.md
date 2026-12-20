@@ -30,7 +30,7 @@ Part of [kubernetes-learning-platform](https://github.com/kubernetes-learning-pl
 3. Deploys run from the private `infra` repo, which also sets up every machine with Ansible ([ADR 0006](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0006-staging-and-infra-as-code.md)). Every release goes to staging on its own, and a chosen version goes to the course VM by hand.
 4. The VM is reached only over Tailscale. No port is open to the internet.
 
-Built so far: `pr-title.yml`, `copilot-review.yml`, `pr-assign.yml`, `dotnet-ci.yml`, `node-ci.yml`, `proto-ci.yml`, `proto-release.yml`, `release-version.yml`, `sandbox-release.yml`, `container-publish.yml`, `platform-check.yml`, the update bot (`contracts-bump.yml`, `lint-sync.yml`, `update-push.yml`, `lint-updated.yml` and `.github/actions/update-branch/`), `lint/` and the dev Compose in `dev/`. The remaining sections describe the planned layout.
+Built so far: `pr-title.yml`, `copilot-review.yml`, `pr-assign.yml`, `dotnet-ci.yml`, `node-ci.yml`, `proto-ci.yml`, `proto-release.yml`, `release-version.yml`, `sandbox-release.yml`, `container-publish.yml`, `stack-updated.yml`, `platform-check.yml`, the update bot (`contracts-bump.yml`, `lint-sync.yml`, `update-push.yml`, `lint-updated.yml` and `.github/actions/update-branch/`), `lint/` and the dev Compose in `dev/`. The remaining sections describe the planned layout.
 
 ## Reusable workflows
 
@@ -47,6 +47,7 @@ The workflows here are reusable (`on: workflow_call`), so the other repositories
 | `update-push.yml` | The shared last step of the two above: runs the repo's reusable CI on the update commit, then fast-forwards `main` to it, or opens the PR. | `contracts-bump.yml`, `lint-sync.yml` |
 | `lint-updated.yml` | Runs on pushes to `platform`'s `main` that change `lint/`, never on PRs, and sends `lint-updated` with the commit to `contracts`, `sandbox`, `api` and `web`. Skipped while `UPDATE_BOT_APP_ID` isn't set, like the notification in `proto-release.yml`. | `platform` |
 | `container-publish.yml` | Builds an image with buildx on native x64 and arm64 runners, pushes each by digest, then joins them into one multi-arch image on GHCR, tagged with the commit SHA, and `vX.Y.Z` when given a version. Never `latest`, and never from a pull request. See [Container images](#container-images). | `sandbox` (node and workstation images, from sandbox#12 and #13), later `api`, `web` and scenario images |
+| `stack-updated.yml` | Sends `infra` a `stack-updated` dispatch, so it deploys the stack: with the image's name and commit when `api` or `web` calls it, and with nothing after a push to `platform`'s `main` that changes `deploy/helm/`. Callers pass `UPDATE_BOT_PRIVATE_KEY`. | `api`, `web`, `platform` |
 | `release-version.yml` | Picks the version to publish from the pushed commit's subject, or none. See [Releases](#releases). | `proto-release.yml`, `sandbox-release.yml` |
 | `sandbox-release.yml` | On a push to `main` that `release-version.yml` gives a version: builds the harness as Native AOT, and `envmgr` and `sbx` as self-contained single files, for linux-x64 and linux-arm64 on native runners, and next to them the `sandbox-node` and `sandbox-workstation` images through `container-publish.yml`. Once all of that is built, publishes `KubernetesLearning.SandboxClient` to GitHub Packages, pushes the `vX.Y.Z` tag, and creates a GitHub Release with the six binaries and `SHA256SUMS`. Reruns are safe. | `sandbox` |
 | `sandbox-template.yml` | Builds the qcow2 sandbox template with Packer, with the pinned harness and scenario images. Runs on a **self-hosted runner** with KVM. Public repos can't use those runners, so it is started from the private `infra` repo. | `infra` |
@@ -411,7 +412,7 @@ Set up and checked by Filip on 2026-11-20, with the KMS key decided on 2026-12-0
 
 ## The chart
 
-`deploy/helm/kubelab/` runs `web`, `api`, Postgres and RabbitMQ on `hetzner`'s k3s, as one release called `kubelab` in the namespace `kubelab`. The reasons behind it are in [plans/helm-chart.md](https://github.com/kubernetes-learning-platform/docs/blob/main/plans/helm-chart.md), and `infra` deploys it (infra#15).
+`deploy/helm/kubelab/` runs `web`, `api`, Postgres and RabbitMQ on `hetzner`'s k3s, as one release called `kubelab` in the namespace `kubelab`. The reasons behind it are in [plans/helm-chart.md](https://github.com/kubernetes-learning-platform/docs/blob/main/plans/helm-chart.md), and `infra` deploys it (infra#15): `stack-updated.yml` tells it when the chart changes here, and `api` and `web` call the same workflow when they publish an image.
 
 ```bash
 helm upgrade --install kubelab deploy/helm/kubelab --namespace kubelab --values <infra's file> \
@@ -435,7 +436,8 @@ helm upgrade --install kubelab deploy/helm/kubelab --namespace kubelab --values 
 | `kubelab-postgres` | `POSTGRES_PASSWORD`, which counts only while the volume is empty |
 | `kubelab-rabbitmq` | `definitions.json`, with the users `api` and `envmgr` |
 
-- **`api` starts in three steps:** wait for Postgres, run the image with `migrate`, then serve. A failed migration fails the deploy, and Helm puts the previous version back. It doesn't undo a migration that succeeded, so a migration only removes something once no running version uses it.
+- **On an upgrade, the new `api` image runs with `migrate` first,** in a Job, while the old `api` still serves. If that fails, the upgrade stops and nothing restarts.
+- **`api` starts in three steps:** wait for Postgres, run the image with `migrate`, then serve. On a first install that's where the migrations run. A failed migration fails the deploy, and Helm puts the previous version back. It doesn't undo a migration that succeeded, so a migration only removes something once no running version uses it.
 - **A deploy of `api` takes it offline for about 10 seconds,** because two can't run at once, and requests can fail for a few seconds after Helm is done. `web` has no gap.
 - **The data stays** after `helm uninstall`, in the volumes `data-postgres-0` and `data-rabbitmq-0`. Deleting the namespace deletes it.
 
