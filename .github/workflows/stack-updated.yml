@@ -1,0 +1,46 @@
+name: stack-updated
+
+# Has infra deploy the stack, after a chart change here or when api or web publishes an image.
+on:
+  push:
+    branches: [main]
+    paths: ["deploy/helm/**"]
+  workflow_call:
+    inputs:
+      image:
+        description: The image published from the calling commit, such as api
+        required: true
+        type: string
+    secrets:
+      UPDATE_BOT_PRIVATE_KEY:
+        required: true
+
+permissions: {}
+
+jobs:
+  notify:
+    name: Tell infra
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Create the update bot's token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.UPDATE_BOT_APP_ID }}
+          private-key: ${{ secrets.UPDATE_BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: infra
+          permission-contents: write
+
+      - name: Send stack-updated
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          OWNER: ${{ github.repository_owner }}
+          IMAGE: ${{ inputs.image }}
+        run: |
+          jq -n --arg image "$IMAGE" --arg sha "$GITHUB_SHA" \
+            '{event_type: "stack-updated", client_payload: (if $image == "" then {} else {($image): $sha} end)}' |
+            gh api "repos/$OWNER/infra/dispatches" --input - --silent
+          echo "Sent stack-updated for ${IMAGE:-the chart} at ${GITHUB_SHA:0:7}"

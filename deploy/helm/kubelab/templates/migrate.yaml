@@ -1,0 +1,31 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  labels:
+    {{- include "kubelab.labels" (dict "root" . "name" "migrate") | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    helm.sh/hook-output-log-policy: hook-failed
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 150
+  template:
+    metadata:
+      labels:
+        {{- include "kubelab.selector" "migrate" | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "kubelab.podSecurity" 1654 | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "kubelab.image" (dict "root" . "name" "api" "tag" .Values.api.tag) }}
+          args: [migrate]
+          {{- include "kubelab.apiSettings" . | nindent 10 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}

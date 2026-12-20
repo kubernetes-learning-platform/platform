@@ -107,8 +107,10 @@ spec:
   policyTypes: [Ingress]
   ingress:
     - from:
+        {{- range list "api" "migrate" }}
         - podSelector:
             matchLabels:
-              {{- include "kubelab.selector" "api" | nindent 14 }}
+              {{- include "kubelab.selector" . | nindent 14 }}
+        {{- end }}
       ports:
         - port: postgres

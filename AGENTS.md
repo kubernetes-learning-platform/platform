@@ -16,7 +16,7 @@ Shared tooling for every kubernetes-learning-platform repo. Nothing here runs as
 The course VM (16 vCPU, 32 GB) runs everything and is reached only over Tailscale. The stack is a Helm chart on single-node k3s ([ADR 0005](https://github.com/kubernetes-learning-platform/docs/blob/main/adr/0005-stack-on-k3s-with-helm.md)), and k3s's Traefik serves our Cloudflare domain with a DNS-01 certificate. `envmgr` runs under systemd on the host.
 
 - **Owner:** Filip.
-- **Status:** `pr-title.yml`, `copilot-review.yml`, `pr-assign.yml`, `dotnet-ci.yml`, `node-ci.yml`, `proto-ci.yml`, `proto-release.yml`, `release-version.yml`, `sandbox-release.yml`, `container-publish.yml`, `platform-check.yml`, the update bot (`contracts-bump.yml`, `lint-sync.yml`, `update-push.yml`, `lint-updated.yml`, `.github/actions/update-branch/`), `lint/` and the dev Compose in `dev/` exist. `node-ci.yml` runs `npm test` when a repo has a `test` script; `dotnet-ci.yml` doesn't run tests yet (platform#42). Everything else is planned in the setup issues.
+- **Status:** `pr-title.yml`, `copilot-review.yml`, `pr-assign.yml`, `dotnet-ci.yml`, `node-ci.yml`, `proto-ci.yml`, `proto-release.yml`, `release-version.yml`, `sandbox-release.yml`, `container-publish.yml`, `stack-updated.yml`, `platform-check.yml`, the update bot (`contracts-bump.yml`, `lint-sync.yml`, `update-push.yml`, `lint-updated.yml`, `.github/actions/update-branch/`), `lint/` and the dev Compose in `dev/` exist. `node-ci.yml` runs `npm test` when a repo has a `test` script; `dotnet-ci.yml` doesn't run tests yet (platform#42). Everything else is planned in the setup issues.
 - **Design:** `README.md` here, and ARCHITECTURE §8 and ADR 0003 in the `docs` repo. Where they disagree, the `docs` repo wins.
 
 ## Layout
